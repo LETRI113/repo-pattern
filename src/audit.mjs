@@ -6,13 +6,15 @@ import { expectedOptionalSkillDirs } from "./skills.mjs";
 
 const HARDCODED_PATH_RE = /"\/home\/|"\/Users\/|"[A-Za-z]:\\\\/;
 const GENERATED_ATTRIBUTION_HOOK_SOURCE = "generated-attribution-removal";
+const AGENT_INPUT_HOOK_SOURCE = "agent-input-sanitization";
+const MANAGED_SAFETY_HOOK_SOURCES = new Set([GENERATED_ATTRIBUTION_HOOK_SOURCE, AGENT_INPUT_HOOK_SOURCE]);
 
 function hasManagedGeneratedAttributionHook(settings) {
   return Object.values(settings.hooks || {}).flat().some((entry) => entry?._repo_pattern_source === GENERATED_ATTRIBUTION_HOOK_SOURCE);
 }
 
 function hasOnlyGeneratedAttributionHooks(settings) {
-  return Object.values(settings.hooks || {}).flat().every((entry) => entry?._repo_pattern_source === GENERATED_ATTRIBUTION_HOOK_SOURCE);
+  return Object.values(settings.hooks || {}).flat().every((entry) => MANAGED_SAFETY_HOOK_SOURCES.has(entry?._repo_pattern_source));
 }
 
 async function hasOnlyGeneratedAttributionHookFile(target) {

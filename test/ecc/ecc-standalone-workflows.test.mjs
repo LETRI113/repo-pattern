@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { auditProject } from "../../src/audit.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
+import { printAudit } from "../../src/ui/reports.mjs";
 import { selectEccWorkflowBundle } from "../../src/ecc/ecc-workflows.mjs";
 import { applyEccRules } from "../../src/ecc/rules.mjs";
 import { provisionProject } from "../../src/setup/provision.mjs";
@@ -132,8 +133,18 @@ test("standalone ECC mode installs curated JS/React rules, commands, skills, age
     const prpImplement = await fs.readFile(path.join(target, ".claude", "commands", "prp-implement.md"), "utf8");
     assert.doesNotMatch(prpImplement, /Use the worktree/);
 
-    assert.equal((await auditProject(target, { silent: true })).state, "ECC_NATIVE_MINIMAL");
+    const standaloneAudit = await auditProject(target, { silent: true });
+    assert.equal(standaloneAudit.state, "ECC_NATIVE_MINIMAL");
+    const auditLines = [];
+    console.log = (...args) => auditLines.push(args.join(" "));
+    printAudit(standaloneAudit);
+    console.log = () => {};
+    assert.doesNotMatch(auditLines.join("\n"), /⚠/);
     await doctorProject(target, { silent: true });
+
+    // Deleting a locked workflow command must be caught by doctor
+    await fs.rm(path.join(target, ".claude", "commands", "plan.md"));
+    await assert.rejects(() => doctorProject(target, { silent: true }), /Doctor failed/);
   } finally {
     console.log = originalLog;
     console.warn = originalWarn;

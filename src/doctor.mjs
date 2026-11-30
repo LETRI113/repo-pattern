@@ -45,6 +45,12 @@ async function addEccChecks(check, audit, lock, target) {
     check(isValidEccAgentProvenance(lock.ecc), ".repo-pattern/.repo-pattern.lock.json ECC agent provenance and manifest are valid");
     check(await verifyAgentInventory(path.join(target, ".claude", "agents"), appliedAgents), ".claude/agents exactly matches the locked ECC SHA-256 manifest");
   }
+  if (lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache" && Array.isArray(lock.ecc?.appliedCommands) && lock.ecc.appliedCommands.length > 0) {
+    const presentCommands = await Promise.all(lock.ecc.appliedCommands.map((name) =>
+      fs.lstat(path.join(target, ".claude", "commands", name)).then((stat) => stat.isFile() && !stat.isSymbolicLink(), () => false)
+    ));
+    check(presentCommands.every(Boolean), "all locked ECC workflows exist under .claude/commands");
+  }
 }
 
 async function updateDoctorLock(target, lockPath, lock, dryRun) {
