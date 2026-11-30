@@ -186,6 +186,7 @@ async function snapshotProvisionState(target, { dryRun = false } = {}) {
     path.join(target, ".gitignore"),
     path.join(target, ".mcp.json"),
     path.join(target, ".claude", "CLAUDE.md"),
+    path.join(target, ".claude", "rules", "workflow.md"),
     path.join(target, ".claude", "settings.json"),
     path.join(target, ".claude", "settings.local.json"),
     repoConfigPath(target),
@@ -316,7 +317,7 @@ export async function provisionProject({ sourceRoot, target, setupPipeline = "ec
       });
 
     } else {
-      backupRoot = await backupPaths(target, ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/settings.json", ".claude/rules", ".claude/agents", ".claude/skills", ".claude/commands", ".claude/hooks", ".claude/scripts", ".repo-pattern/.repo-pattern.json", ".repo-pattern/.repo-pattern.lock.json"], { dryRun, progress, silent: interactiveSetup });
+      backupRoot = await backupPaths(target, ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules/workflow.md", ".claude/settings.json", ".claude/rules", ".claude/agents", ".claude/skills", ".claude/commands", ".claude/hooks", ".claude/scripts", ".repo-pattern/.repo-pattern.json", ".repo-pattern/.repo-pattern.lock.json"], { dryRun, progress, silent: interactiveSetup });
     }
 
     const workspace = progress?.beginOperation?.({ id: "workspace", label: "Generating workspace", totalUnits: 5, unitLabel: "items", weight: 2 });
@@ -339,13 +340,11 @@ export async function provisionProject({ sourceRoot, target, setupPipeline = "ec
     await writeClaudeSettings({ sourceRoot, target, attributionConfig, permissionConfig, dryRun, silent: interactiveSetup, testHook: testHooks.writeClaudeSettings });
     await copyGeneratedAttributionHook(sourceRoot, target, { dryRun, silent: interactiveSetup });
     await copyAgentInputHook(sourceRoot, target, { dryRun, silent: interactiveSetup, testHook: testHooks.copyAgentInputHook });
-    if (shouldApplyRules && eccMode === "standalone") {
-      await copyRecursive(
-        path.join(sourceRoot, ".claude.example", "rules", "workflow.md"),
-        path.join(target, ".claude", "rules", "workflow.md"),
-        { dryRun, silent: interactiveSetup }
-      );
-    }
+    await copyRecursive(
+      path.join(sourceRoot, ".claude.example", "rules", "workflow.md"),
+      path.join(target, ".claude", "rules", "workflow.md"),
+      { dryRun, silent: interactiveSetup }
+    );
     advanceWorkspace("Writing Claude settings");
     await appendGitignoreLine(target, ".claude/", { dryRun, silent: interactiveSetup });
     await writeLocalSettings({ sourceRoot, target, localSettingsEnv, effortLevel, setupPipeline, eccMode, optionalSkills, dryRun, silent: interactiveSetup });

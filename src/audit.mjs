@@ -103,7 +103,7 @@ export async function auditProject(target, { output = null, silent = false } = {
     : false;
 
   const hasManagedEccWorkflows = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache" && (lock.ecc?.appliedCommands || []).length > 0;
-  const allowWorkflowRule = repoPattern?.ecc?.installMode === "standalone" || hasManagedEccWorkflows;
+  const allowWorkflowRule = Boolean(repoPattern) || hasManagedEccWorkflows;
   const result = {
     target,
     hasClaudeDir: exists(path.join(target, ".claude")),

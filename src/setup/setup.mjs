@@ -148,6 +148,16 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
     await previousSetupOptions(target);
     const detection = await detectProject(target);
     const ruleConfig = defaultRuleConfig(setupPipeline, applyRules, detection, rules);
+    const currentSettingsEnv = await currentLocalSettingsEnv(target);
+    const yesEnvOverrides = Object.fromEntries([
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION",
+      "CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY"
+    ].filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
 
     await provision({
       sourceRoot,
@@ -157,6 +167,7 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
       eccMode,
       allAgents,
       mcpValues: await readGeneratedMcpValues(target),
+      localSettingsEnv: { ...currentSettingsEnv, ...yesEnvOverrides },
       yes: true,
       dryRun,
       force,

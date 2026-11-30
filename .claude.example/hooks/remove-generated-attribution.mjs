@@ -87,6 +87,11 @@ if (input.tool_name !== "Bash") {
   process.exit(0);
 }
 
+const MAYBE_ATTRIBUTION_RE = /(?:Generated with |Co-Authored-By:|\b(?:git\s+commit|gh\s+pr|glab\s+mr)\b)/;
+if (!MAYBE_ATTRIBUTION_RE.test(input.tool_input.command)) {
+  process.exit(0);
+}
+
 const mode = await attributionMode();
 const command = mode === "off" ? removeGeneratedAttribution(input.tool_input.command) : input.tool_input.command;
 if (mode === "off") {

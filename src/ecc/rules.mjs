@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { backupPaths, exists, readRepoConfig, readRepoLock, removePath, repoConfigPath, repoLockPath, writeJson } from "../shared/fs-utils.mjs";
-import { detectProject } from "../project-detect.mjs";
+import { detectProject, detectProjectDomains } from "../project-detect.mjs";
 import { invalidEccRules, normalizeEccRules, selectEccRules } from "./ecc-rules.mjs";
 import { buildAgentManifest, isValidEccAgentProvenance as validAgentProvenance, validateAgentManifest, verifyAgentInventory } from "./ecc-agent-manifest.mjs";
 import { ECC_REPO_URL, ensureEccCache, formatEccCloneError, hasGitUpstream, validateEccAgentSource } from "./ecc-source.mjs";
@@ -60,16 +60,13 @@ export async function clearEccRules({ target, dryRun = false, silent = false }) 
   const repoConfig = await readRepoConfig(target, {});
   const clearWorkflows = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache";
   const clearSkills = Array.isArray(lock.ecc?.appliedSkills) ? lock.ecc.appliedSkills : [];
-  const clearWorkflowRule = lock.ecc?.installMode === "standalone" || repoConfig.ecc?.installMode === "standalone";
   await backupPaths(target, [
     ".claude/rules/ecc",
     ...(clearWorkflows ? [".claude/commands"] : []),
-    ...(clearWorkflowRule ? [".claude/rules/workflow.md"] : []),
     ...clearSkills.map((skill) => `.claude/skills/${skill}`)
   ], { dryRun, silent });
   await removePath(destRoot, { dryRun, silent });
   if (clearWorkflows) await removePath(path.join(target, ".claude", "commands"), { dryRun, silent });
-  if (clearWorkflowRule) await removePath(path.join(target, ".claude", "rules", "workflow.md"), { dryRun, silent });
   for (const skill of clearSkills) {
     await removePath(path.join(target, ".claude", "skills", skill), { dryRun, silent });
   }
@@ -107,6 +104,7 @@ export async function clearEccRules({ target, dryRun = false, silent = false }) 
 export async function applyEccRules({ target, dryRun = false, ruleMode = "auto", rules = null, eccMode = null, allAgents = false, sourceRoot = null, operations = {}, progress = null, silent = false, output = null }) {
   const summary = output?.summary || (() => {});
   const detection = await detectProject(target);
+  const domains = await detectProjectDomains(target, detection);
   const invalidRules = ruleMode === "manual" ? invalidEccRules(rules) : [];
   if (invalidRules.length > 0) throw new Error(`Unknown ECC rule pack(s): ${invalidRules.join(", ")}`);
   const selectedRules = ruleMode === "manual" ? normalizeEccRules(rules) : selectEccRules(detection);
@@ -152,7 +150,7 @@ export async function applyEccRules({ target, dryRun = false, ruleMode = "auto",
     ...lock,
     ecc: { ...(lock.ecc || {}), installMode: resolvedEccMode, rulesSyncedBy: "repo-pattern-auto-cache", rulesProfile: ruleMode, rulesScope: "project", recommendedRules: selectedRules, appliedRules: selectedRules, detectedStack: detection, rulesSource: ECC_REPO_URL, rulesCache: null, rulesAppliedAt: new Date().toISOString() }
   };
-  const agentResult = await syncEccRulesAndAgents({ target, eccCache, selectedRules, repoConfig: nextRepoConfig, lock: nextLock, claudeMd, nextClaudeMd, eccMode: resolvedEccMode, allAgents, sourceRoot, dryRun, operations, progress, silent });
+  const agentResult = await syncEccRulesAndAgents({ target, eccCache, selectedRules, domains, repoConfig: nextRepoConfig, lock: nextLock, claudeMd, nextClaudeMd, eccMode: resolvedEccMode, allAgents, sourceRoot, dryRun, operations, progress, silent });
   if (!dryRun) {
     try {
       await removePath(cacheRoot, { silent });

@@ -105,3 +105,35 @@ export async function detectProject(target) {
     repoType
   };
 }
+
+async function readOptionalText(file) {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+export async function detectProjectDomains(target, detection = null) {
+  const resolved = detection || await detectProject(target);
+  const pkg = await readJson(path.join(target, "package.json"), null);
+  const deps = pkg ? depNames(pkg) : new Set();
+  const pyText = `${await readOptionalText(path.join(target, "pyproject.toml"))}\n${await readOptionalText(path.join(target, "requirements.txt"))}`.toLowerCase();
+
+  const hasNodeBackend = hasDep(deps, ["express", "fastify", "@nestjs/core", "hono", "koa", "@trpc/server", "apollo-server", "graphql-yoga", "@hono/node-server"]);
+  const hasBackend = resolved.repoType === "backend" || resolved.repoType === "fullstack" || hasNodeBackend;
+
+  const hasDatabase = await hasAny(target, ["prisma/schema.prisma", "drizzle.config.ts", "drizzle.config.js", "drizzle.config.mjs", "alembic.ini", "migrations"]) ||
+    hasDep(deps, ["pg", "postgres", "prisma", "@prisma/client", "drizzle-orm", "typeorm", "sequelize", "mongoose", "knex", "kysely", "@supabase/supabase-js"]) ||
+    /\b(sqlalchemy|alembic|psycopg|psycopg2|asyncpg|sqlmodel|tortoise-orm|django|pymongo|databases)\b/.test(pyText);
+
+  const hasDocker = await hasAny(target, ["Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]);
+
+  const pythonFrameworks = [];
+  if (/\bfastapi\b/.test(pyText)) pythonFrameworks.push("fastapi");
+  if (/\bdjango\b/.test(pyText)) pythonFrameworks.push("django");
+  if (/\b(torch|pytorch|transformers|diffusers|accelerate)\b/.test(pyText)) pythonFrameworks.push("pytorch");
+  if (/\b(langchain|langgraph|llama[-_]?index|chromadb|qdrant|rag|openai|anthropic)\b/.test(pyText)) pythonFrameworks.push("ai");
+
+  return { hasBackend, hasDatabase, hasDocker, pythonFrameworks };
+}

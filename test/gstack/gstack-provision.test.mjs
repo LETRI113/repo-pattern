@@ -149,7 +149,8 @@ const fixtureResolver = (options) => resolveGstackCheckout({ ...options, expecte
   assert.equal(reconciledLocalSettings.env.ANTHROPIC_AUTH_TOKEN, secretSentinel);
   assert.equal(reconciledLock.ecc.appliedRules.length, 0);
   await assert.rejects(() => fs.access(path.join(gstackProvisionTarget, ".claude", "rules", "ecc", "common")), { code: "ENOENT" });
-  await assert.rejects(() => fs.access(path.join(gstackProvisionTarget, ".claude", "rules")), { code: "ENOENT" });
+  await assert.rejects(() => fs.access(path.join(gstackProvisionTarget, ".claude", "rules", "ecc")), { code: "ENOENT" });
+  await fs.access(path.join(gstackProvisionTarget, ".claude", "rules", "workflow.md"));
 
   await provisionProject({
     sourceRoot: repoRoot,

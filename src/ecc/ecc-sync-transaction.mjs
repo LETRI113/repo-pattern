@@ -3,7 +3,7 @@ import path from "node:path";
 import { backupPaths, copyRecursive, ensureDir, ensureRepoPatternGitignore, exists, repoConfigPath, repoLockPath, writeJson } from "../shared/fs-utils.mjs";
 import { buildAgentManifest, inspectRegularTree } from "./ecc-agent-manifest.mjs";
 import { ECC_REPO_URL, assertEccSourceMatchesHead, validateEccAgentSource } from "./ecc-source.mjs";
-import { assertSafeSkillDestinations, selectEccWorkflowBundle, collectStandaloneCommandSources, collectStandaloneSkillSources, copyCommandSources, copySkillSources, promoteManagedSkills, rollbackManagedSkills, selectCuratedEntries, transformStandaloneAgentsRule } from "./ecc-workflows.mjs";
+import { assertSafeSkillDestinations, selectEccWorkflowBundle, collectStandaloneCommandSources, collectStandaloneSkillSources, copyCommandSources, copySkillSources, promoteManagedSkills, rollbackManagedSkills, selectCuratedEntries, transformStandaloneRule } from "./ecc-workflows.mjs";
 
 async function snapshotFile(file) {
   try {
@@ -81,7 +81,7 @@ async function copyAgentTree(source, stage, operations, onProgress = null, { req
   return sourceFiles.length;
 }
 
-export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, repoConfig, lock, claudeMd, nextClaudeMd, eccMode = "plugin", allAgents = false, sourceRoot = null, dryRun = false, operations = {}, progress = null, silent = false }) {
+export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, domains = null, repoConfig, lock, claudeMd, nextClaudeMd, eccMode = "plugin", allAgents = false, sourceRoot = null, dryRun = false, operations = {}, progress = null, silent = false }) {
   const claudeDir = path.join(target, ".claude");
   const rulesDir = path.join(claudeDir, "rules");
   const rulesDestination = path.join(rulesDir, "ecc");
@@ -106,7 +106,7 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, r
   }
   const { agentsRoot, revision } = await validateEccAgentSource(eccCache);
   const ruleSources = await validateRuleSource(path.join(eccCache, "rules"), selectedRules);
-  const stackBundle = isStandalone ? selectEccWorkflowBundle(selectedRules) : null;
+  const stackBundle = isStandalone ? selectEccWorkflowBundle(selectedRules, { domains }) : null;
   const rawAgentFiles = await inspectRegularTree(agentsRoot, { requireNonEmpty: true });
   const rawAgentRelatives = rawAgentFiles.map((file) => path.relative(agentsRoot, file).split(path.sep).join("/"));
   const selectedAgentRelatives = isStandalone && !allAgents ? selectCuratedEntries(rawAgentRelatives, stackBundle.agents) : rawAgentRelatives;
@@ -170,13 +170,20 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, r
       }
     }
     if (isStandalone) {
-      const agentsRuleFile = path.join(rulesStage, "common", "agents.md");
-      if (exists(agentsRuleFile)) {
-        await fs.writeFile(agentsRuleFile, transformStandaloneAgentsRule(await fs.readFile(agentsRuleFile, "utf8")), "utf8");
+      for (const { rule } of ruleSources) {
+        const ruleStageDir = path.join(rulesStage, rule);
+        if (!exists(ruleStageDir)) continue;
+        for (const file of await inspectRegularTree(ruleStageDir)) {
+          if (!file.endsWith(".md")) continue;
+          const fileName = path.basename(file);
+          const raw = await fs.readFile(file, "utf8");
+          const transformed = transformStandaloneRule(rule, fileName, raw, selectedRules);
+          if (transformed !== raw) await fs.writeFile(file, transformed, "utf8");
+        }
       }
       if (commandSources.length > 0) {
         commandsStage = await fs.mkdtemp(path.join(claudeDir, ".commands-stage-"));
-        copiedCommands = await copyCommandSources(commandSources, commandsStage);
+        copiedCommands = await copyCommandSources(commandSources, commandsStage, { agents: selectedAgentRelatives });
         completed += copiedCommands.length;
       }
       if (skillSources.length > 0 || previousAppliedSkills.length > 0) {
@@ -185,7 +192,9 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, r
         if (skillSources.length > 0) copiedSkills = await copySkillSources(skillSources, skillsStage, operations);
       }
       const workflowSrc = sourceRoot ? path.join(sourceRoot, ".claude.example", "rules", "workflow.md") : null;
-      if (workflowSrc && exists(workflowSrc)) await copyRecursive(workflowSrc, workflowRuleDestination, { dryRun, silent: true });
+      if (!exists(workflowRuleDestination) && workflowSrc && exists(workflowSrc)) {
+        await copyRecursive(workflowSrc, workflowRuleDestination, { dryRun, silent: true });
+      }
     }
     await copyAgentTree(agentsRoot, agentsStage, operations, (count, total) => {
       operation?.update({ completedUnits: completed + count, totalUnits: totalFiles + 4, detail: `${completed + count}/${totalFiles} files` });

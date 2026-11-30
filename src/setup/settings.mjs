@@ -196,6 +196,28 @@ export async function rejectClaudeSymlink(target, { dryRun = false } = {}) {
   }
 }
 
+const PLACEHOLDER_PROVIDER_BASE_URL = "https://example.com/v1";
+const PLACEHOLDER_PROVIDER_MODELS = [
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL"
+];
+
+function stripUnconfiguredProviderDefaults(env, explicitEnv = {}, currentEnv = {}) {
+  const sanitized = { ...env };
+  const hasExplicitUrl = Object.hasOwn(explicitEnv || {}, "ANTHROPIC_BASE_URL");
+  const hasRealCurrentUrl = Boolean(currentEnv?.ANTHROPIC_BASE_URL) && currentEnv.ANTHROPIC_BASE_URL !== PLACEHOLDER_PROVIDER_BASE_URL;
+  if (!hasExplicitUrl && !hasRealCurrentUrl && sanitized.ANTHROPIC_BASE_URL === PLACEHOLDER_PROVIDER_BASE_URL) {
+    delete sanitized.ANTHROPIC_BASE_URL;
+    for (const key of PLACEHOLDER_PROVIDER_MODELS) {
+      if (!Object.hasOwn(explicitEnv || {}, key) && !Object.hasOwn(currentEnv || {}, key)) {
+        delete sanitized[key];
+      }
+    }
+  }
+  return sanitized;
+}
+
 export async function writeLocalSettings({ sourceRoot, target, localSettingsEnv = {}, effortLevel = "medium", setupPipeline, eccMode = "plugin", optionalSkills, dryRun, silent = false }) {
   if (isTracked(target, ".claude/settings.local.json")) throw new Error(".claude/settings.local.json is tracked. Untrack it before writing local provider settings.");
   const claudeDir = path.join(target, ".claude");
@@ -206,7 +228,7 @@ export async function writeLocalSettings({ sourceRoot, target, localSettingsEnv 
     ...reconcileLocalPluginSettings(applyLocalSettings({
       ...template,
       ...current,
-      env: { ...(template.env || {}), ...(current.env || {}) }
+      env: stripUnconfiguredProviderDefaults({ ...(template.env || {}), ...(current.env || {}) }, localSettingsEnv, current.env)
     }, localSettingsEnv), { setupPipeline, optionalSkills, eccMode }),
     effortLevel
   }), {

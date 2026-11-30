@@ -2,32 +2,73 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ensureDir, exists } from "../shared/fs-utils.mjs";
 import { inspectRegularTree } from "./ecc-agent-manifest.mjs";
+import { transformStandaloneAgentsRule, transformStandaloneCommand, transformStandaloneRule, transformStandaloneSkillFile } from "./ecc-transforms.mjs";
+
+export { transformStandaloneAgentsRule, transformStandaloneCommand, transformStandaloneRule, transformStandaloneSkillFile };
 
 const COMMON_BUNDLE = {
   commands: [
-    "aside.md", "build-fix.md", "checkpoint.md", "code-review.md",
-    "database-migration.md", "feature-dev.md", "feature-development.md",
-    "gan-build.md", "gan-design.md", "learn-eval.md", "learn.md",
-    "orch-add-feature.md", "orch-build-mvp.md", "orch-change-feature.md",
-    "orch-fix-defect.md", "orch-refine-code.md", "plan-prd.md", "plan.md",
-    "pr.md", "prp-commit.md", "prp-implement.md", "prp-plan.md", "prp-pr.md",
-    "prp-prd.md", "refactor-clean.md", "resume-session.md", "review-pr.md",
-    "save-session.md", "test-coverage.md", "update-codemaps.md", "update-docs.md"
+    "build-fix.md", "checkpoint.md", "code-review.md", "feature-dev.md",
+    "plan.md", "pr.md", "refactor-clean.md", "resume-session.md",
+    "review-pr.md", "save-session.md", "test-coverage.md", "update-docs.md"
   ],
   skills: [
-    "api-design", "backend-patterns", "coding-standards", "database-migrations",
-    "docker-patterns", "e2e-testing", "orch-add-feature", "orch-build-mvp",
-    "orch-change-feature", "orch-fix-defect", "orch-pipeline", "orch-refine-code",
-    "postgres-patterns", "security-review", "tdd-workflow", "verification-loop"
+    "coding-standards", "e2e-testing", "security-review", "tdd-workflow", "verification-loop"
   ],
   agents: [
     "architect.md", "build-error-resolver.md", "code-architect.md",
-    "code-explorer.md", "code-reviewer.md", "database-reviewer.md",
-    "doc-updater.md", "e2e-runner.md", "gan-evaluator.md", "gan-generator.md",
-    "gan-planner.md", "performance-optimizer.md", "planner.md",
-    "pr-test-analyzer.md", "refactor-cleaner.md", "security-reviewer.md",
-    "silent-failure-hunter.md", "tdd-guide.md", "type-design-analyzer.md"
+    "code-explorer.md", "code-reviewer.md", "doc-updater.md", "e2e-runner.md",
+    "performance-optimizer.md", "planner.md", "pr-test-analyzer.md",
+    "refactor-cleaner.md", "security-reviewer.md", "silent-failure-hunter.md",
+    "tdd-guide.md", "type-design-analyzer.md"
   ]
+};
+
+const FULL_COMMON_EXTRAS = {
+  commands: [
+    "aside.md", "database-migration.md", "feature-development.md",
+    "gan-build.md", "gan-design.md", "learn-eval.md", "learn.md",
+    "orch-add-feature.md", "orch-build-mvp.md", "orch-change-feature.md",
+    "orch-fix-defect.md", "orch-refine-code.md", "plan-prd.md",
+    "prp-commit.md", "prp-implement.md", "prp-plan.md", "prp-pr.md", "prp-prd.md",
+    "update-codemaps.md"
+  ],
+  skills: [
+    "api-design", "backend-patterns", "database-migrations", "docker-patterns",
+    "orch-add-feature", "orch-build-mvp", "orch-change-feature",
+    "orch-fix-defect", "orch-pipeline", "orch-refine-code", "postgres-patterns"
+  ],
+  agents: ["database-reviewer.md", "gan-evaluator.md", "gan-generator.md", "gan-planner.md"]
+};
+
+const DOMAIN_BUNDLES = {
+  backend: { skills: ["api-design", "backend-patterns"] },
+  database: {
+    commands: ["database-migration.md"],
+    agents: ["database-reviewer.md"],
+    skills: ["database-migrations", "postgres-patterns"]
+  },
+  docker: { skills: ["docker-patterns"] }
+};
+
+const PYTHON_SUB_BUNDLES = {
+  fastapi: {
+    commands: ["fastapi-review.md"],
+    agents: ["fastapi-reviewer.md"],
+    skills: ["fastapi-patterns"]
+  },
+  django: {
+    agents: ["django-reviewer.md", "django-build-resolver.md"],
+    skills: ["django-patterns", "django-security", "django-tdd", "django-verification"]
+  },
+  pytorch: {
+    agents: ["pytorch-build-resolver.md", "mle-reviewer.md"],
+    skills: ["pytorch-patterns", "mle-workflow"]
+  },
+  ai: {
+    agents: ["rag-pipeline-reviewer.md"],
+    skills: ["ai-first-engineering", "ai-regression-testing"]
+  }
 };
 
 const STACK_BUNDLES = {
@@ -60,21 +101,11 @@ const STACK_BUNDLES = {
     agents: ["vue-reviewer.md"],
     skills: ["nuxt4-patterns", "vue-patterns", "ui-to-vue"]
   },
-  angular: {
-    skills: ["angular-developer"]
-  },
+  angular: { skills: ["angular-developer"] },
   python: {
-    commands: ["python-review.md", "fastapi-review.md"],
-    agents: [
-      "python-reviewer.md", "fastapi-reviewer.md", "django-reviewer.md",
-      "django-build-resolver.md", "pytorch-build-resolver.md",
-      "mle-reviewer.md", "rag-pipeline-reviewer.md"
-    ],
-    skills: [
-      "python-patterns", "python-testing", "fastapi-patterns",
-      "django-patterns", "django-security", "django-tdd", "django-verification",
-      "pytorch-patterns", "mle-workflow", "ai-first-engineering", "ai-regression-testing"
-    ]
+    commands: ["python-review.md"],
+    agents: ["python-reviewer.md"],
+    skills: ["python-patterns", "python-testing"]
   },
   golang: {
     commands: ["go-build.md", "go-review.md", "go-test.md"],
@@ -106,50 +137,47 @@ const STACK_BUNDLES = {
     agents: ["cpp-build-resolver.md", "cpp-reviewer.md"],
     skills: ["cpp-coding-standards", "cpp-testing"]
   },
-  csharp: {
-    agents: ["csharp-reviewer.md"],
-    skills: ["csharp-testing"]
-  },
-  fsharp: {
-    agents: ["fsharp-reviewer.md"],
-    skills: ["fsharp-testing"]
-  },
-  php: {
-    agents: ["php-reviewer.md"],
-    skills: ["laravel-security", "laravel-tdd", "laravel-verification"]
-  },
-  ruby: {
-    agents: ["ruby-reviewer.md"],
-    skills: ["rails-patterns", "rails-security"]
-  },
+  csharp: { agents: ["csharp-reviewer.md"], skills: ["csharp-testing"] },
+  fsharp: { agents: ["fsharp-reviewer.md"], skills: ["fsharp-testing"] },
+  php: { agents: ["php-reviewer.md"], skills: ["laravel-security", "laravel-tdd", "laravel-verification"] },
+  ruby: { agents: ["ruby-reviewer.md"], skills: ["rails-patterns", "rails-security"] },
   swift: {
     agents: ["swift-build-resolver.md", "swift-reviewer.md"],
     skills: ["swiftui-patterns", "swift-concurrency-6-2", "swift-actor-persistence", "swift-protocol-di-testing"]
   },
-  perl: {
-    skills: ["perl-patterns", "perl-security", "perl-testing"]
-  },
-  arkts: {
-    agents: ["harmonyos-app-resolver.md"]
-  }
+  perl: { skills: ["perl-patterns", "perl-security", "perl-testing"] },
+  arkts: { agents: ["harmonyos-app-resolver.md"] }
 };
 
-export function selectEccWorkflowBundle(selectedRules = ["common", "typescript", "react", "web"]) {
+function mergeBundle(target, bundle) {
+  if (!bundle) return;
+  for (const cmd of bundle.commands || []) target.commands.add(cmd);
+  for (const sk of bundle.skills || []) target.skills.add(sk);
+  for (const ag of bundle.agents || []) target.agents.add(ag);
+}
+
+export function selectEccWorkflowBundle(selectedRules = ["common", "typescript", "react", "web"], { domains = null, allWorkflows = false } = {}) {
   const rules = new Set(["common", ...(selectedRules || [])]);
-  const commands = new Set(COMMON_BUNDLE.commands);
-  const skills = new Set(COMMON_BUNDLE.skills);
-  const agents = new Set(COMMON_BUNDLE.agents);
-  for (const rule of rules) {
-    const bundle = STACK_BUNDLES[rule];
-    if (!bundle) continue;
-    for (const cmd of bundle.commands || []) commands.add(cmd);
-    for (const sk of bundle.skills || []) skills.add(sk);
-    for (const ag of bundle.agents || []) agents.add(ag);
+  const bundle = {
+    commands: new Set(COMMON_BUNDLE.commands),
+    skills: new Set(COMMON_BUNDLE.skills),
+    agents: new Set(COMMON_BUNDLE.agents)
+  };
+  if (allWorkflows) mergeBundle(bundle, FULL_COMMON_EXTRAS);
+  for (const rule of rules) mergeBundle(bundle, STACK_BUNDLES[rule]);
+
+  if (domains?.hasBackend) mergeBundle(bundle, DOMAIN_BUNDLES.backend);
+  if (domains?.hasDatabase) mergeBundle(bundle, DOMAIN_BUNDLES.database);
+  if (domains?.hasDocker) mergeBundle(bundle, DOMAIN_BUNDLES.docker);
+
+  if (rules.has("python")) {
+    const pyFrameworks = allWorkflows ? Object.keys(PYTHON_SUB_BUNDLES) : (domains?.pythonFrameworks || []);
+    for (const fw of pyFrameworks) mergeBundle(bundle, PYTHON_SUB_BUNDLES[fw]);
   }
   return {
-    commands: [...commands].sort(),
-    skills: [...skills].sort(),
-    agents: [...agents].sort()
+    commands: [...bundle.commands].sort(),
+    skills: [...bundle.skills].sort(),
+    agents: [...bundle.agents].sort()
   };
 }
 
@@ -162,27 +190,6 @@ export function selectCuratedEntries(availableRelativePaths, curatedNames) {
   const curatedSet = new Set(curatedNames);
   const matched = availableRelativePaths.filter((entry) => curatedSet.has(entry));
   return matched.length > 0 ? matched : availableRelativePaths;
-}
-
-export function transformStandaloneAgentsRule(content) {
-  let updated = content.replace(
-    /ECC agents come either from the `ecc@ecc` plugin[\s\S]*?They are invoked through the Agent tool with that `subagent_type`:/,
-    "ECC agents are installed locally in `.claude/agents/` using bare names (`<name>`). Invoke them without the `ecc:` plugin prefix:"
-  );
-  updated = updated
-    .replaceAll("`ecc:planner`", "`planner`")
-    .replaceAll('"ecc:planner"', '"planner"')
-    .replace(/\*\*ecc:([a-z0-9-]+)\*\*/g, "**$1**")
-    .replace(/^\| ecc:([a-z0-9-]+) \|/gm, "| $1 |")
-    .replace(/^For the full roster[^\n]*\n?/gm, "");
-  return updated;
-}
-
-export function transformStandaloneCommand(fileName, content) {
-  if (fileName === "prp-implement.md") {
-    return content.replace(/^\| In a git worktree for this feature \| Use the worktree \|\r?\n?/gm, "");
-  }
-  return content;
 }
 
 export async function collectStandaloneCommandSources(eccCache, selectedCommands = CURATED_ECC_COMMANDS) {
@@ -215,10 +222,12 @@ export async function collectStandaloneSkillSources(eccCache, selectedSkills = C
 export async function copyCommandSources(commandSources, destinationDir, operations = {}) {
   await ensureDir(destinationDir);
   const copied = [];
+  const installedCommands = commandSources.map(({ name }) => name);
+  const installedAgents = operations.agents || [];
   for (const { name, source } of commandSources) {
     const target = path.join(destinationDir, name);
     await ensureDir(path.dirname(target));
-    const content = transformStandaloneCommand(name, await fs.readFile(source, "utf8"));
+    const content = transformStandaloneCommand(name, await fs.readFile(source, "utf8"), { agents: installedAgents, commands: installedCommands });
     await (operations.writeFile || fs.writeFile)(target, content, "utf8");
     copied.push(name);
   }
@@ -231,9 +240,16 @@ export async function copySkillSources(skillSources, destinationDir, operations 
   for (const { name, source } of skillSources) {
     const skillDest = path.join(destinationDir, name);
     for (const file of await inspectRegularTree(source)) {
-      const target = path.join(skillDest, path.relative(source, file));
+      const rel = path.relative(source, file);
+      const target = path.join(skillDest, rel);
       await ensureDir(path.dirname(target));
-      await (operations.copyFile || fs.copyFile)(file, target);
+      if (!operations.copyFile && rel.endsWith(".md")) {
+        const raw = await fs.readFile(file, "utf8");
+        const transformed = transformStandaloneSkillFile(rel, raw);
+        await fs.writeFile(target, transformed, "utf8");
+      } else {
+        await (operations.copyFile || fs.copyFile)(file, target);
+      }
     }
     copied.push(name);
   }
@@ -245,9 +261,7 @@ export async function assertSafeSkillDestinations(skillsDestination, skillNames)
     const dest = path.join(skillsDestination, name);
     try {
       const stat = await fs.lstat(dest);
-      if (stat.isSymbolicLink() || !stat.isDirectory()) {
-        throw new Error(`.claude/skills/${name} must be a regular directory.`);
-      }
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`.claude/skills/${name} must be a regular directory.`);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -274,9 +288,7 @@ export async function promoteManagedSkills({ skillsDestination, skillsStage, ski
 }
 
 export async function rollbackManagedSkills({ skillsDestination, skillsBackup, movedSkills = [], promotedSkills = [] }) {
-  for (const name of promotedSkills) {
-    await fs.rm(path.join(skillsDestination, name), { recursive: true, force: true });
-  }
+  for (const name of promotedSkills) await fs.rm(path.join(skillsDestination, name), { recursive: true, force: true });
   for (const name of movedSkills) {
     const backup = path.join(skillsBackup, name);
     if (exists(backup)) await fs.rename(backup, path.join(skillsDestination, name));
