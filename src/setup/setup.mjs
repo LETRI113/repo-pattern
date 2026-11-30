@@ -142,7 +142,7 @@ const defaultProgressAdapter = { create: createSetupProgress };
 export async function setupProject({ sourceRoot, target, mcpServers = [], setupPipeline = "ecc", eccMode = "plugin", allAgents = false, rules = [], planTuneHooks = false, dryRun = false, force = false, migrate = false, yes = false, applyRules = false, optionalSkills = [], output = defaultOutput, progressAdapter = defaultProgressAdapter, checkClaude = checkClaudeCode, interactionRunner = runSetupInteraction, provision = provisionProject }) {
   if (!SETUP_PIPELINES.includes(setupPipeline)) throw new Error(`Unknown setup pipeline: ${setupPipeline}. Available: ${SETUP_PIPELINES.join(", ")}`);
   if (planTuneHooks && !["gstack", "both"].includes(setupPipeline)) throw new Error("--with-plan-tune-hooks requires --setup-pipeline gstack or both.");
-  if (!isInteractive()) {
+  if (yes || !isInteractive()) {
     if (!yes) throw new Error("setup requires an interactive terminal, or pass --yes for scriptable mode.");
     output.warn?.("WARN: --yes disables bypass permissions without editing user settings. Existing project bypass settings are removed during setup; use interactive setup to review them.");
     await previousSetupOptions(target);
@@ -157,6 +157,7 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
       eccMode,
       allAgents,
       mcpValues: await readGeneratedMcpValues(target),
+      yes: true,
       dryRun,
       force,
       migrate,

@@ -248,7 +248,7 @@ async function removeProvisionSnapshot(snapshot) {
   if (snapshot) await fs.rm(snapshot.snapshotRoot, { recursive: true, force: true });
 }
 
-export async function provisionProject({ sourceRoot, target, setupPipeline = "ecc", eccMode = "plugin", allAgents = false, planTuneHooks = false, mcpServers = [], mcpValues = {}, dryRun = false, force = false, migrate = false, localSettingsEnv = null, effortLevel = "medium", attributionConfig = { mode: "off" }, permissionConfig = { bypass: "deny" }, ruleMode = "auto", rules = null, applyRules = null, optionalSkills = [], interactiveSetup = false, output = null, progressAdapter = null, renderProgress = null, onBeforeSuccessSummary = null, resolveGstackCheckout, testHooks = {} }) {
+export async function provisionProject({ sourceRoot, target, setupPipeline = "ecc", eccMode = "plugin", allAgents = false, planTuneHooks = false, mcpServers = [], mcpValues = {}, yes = false, dryRun = false, force = false, migrate = false, localSettingsEnv = null, effortLevel = "medium", attributionConfig = { mode: "off" }, permissionConfig = { bypass: "deny" }, ruleMode = "auto", rules = null, applyRules = null, optionalSkills = [], interactiveSetup = false, output = null, progressAdapter = null, renderProgress = null, onBeforeSuccessSummary = null, resolveGstackCheckout, testHooks = {} }) {
   const presentation = output || {};
   const createProgress = progressAdapter?.create || (() => null);
   if (!SETUP_PIPELINES.includes(setupPipeline)) throw new Error(`Unknown setup pipeline: ${setupPipeline}. Available: ${SETUP_PIPELINES.join(", ")}`);
@@ -352,7 +352,7 @@ export async function provisionProject({ sourceRoot, target, setupPipeline = "ec
     advanceWorkspace("Writing local settings");
     await ensureRepoPatternGitignore(target, { dryRun, silent: interactiveSetup });
     advanceWorkspace("Writing workspace state");
-    mcpResult = await generateMcp({ sourceRoot, target, mcpServers, mcpValues, dryRun, progress, silent: interactiveSetup, output: { ...presentation, summary: null } });
+    mcpResult = await generateMcp({ sourceRoot, target, mcpServers, mcpValues, yes, dryRun, progress, silent: interactiveSetup, output: { ...presentation, summary: null } });
     if (mcpResult.warnings) setupWarnings.push(...mcpResult.warnings);
     workspace?.complete({ detail: dryRun ? "preview" : "completed" });
     eccStatus = usesEcc(setupPipeline) ? await setupEcc({ sourceRoot, target, eccMode, dryRun, configurePlugin: false, silent: interactiveSetup, output: presentation }) : null;

@@ -71,7 +71,7 @@ export function printAudit(audit) {
     [audit.lock?.gstack?.status === "failed", "project-local gstack bootstrap failed"],
     [audit.repoPattern?.runtime?.localSkills === true && !audit.hasOnlyManagedSkills, ".claude/skills does not match managed optional skills"],
     [audit.hasClaudeSkillsDir && !audit.hasOnlyManagedSkills, ".claude/skills contains unmanaged entries"],
-    [audit.hasClaudeCommandsDir, ".claude/commands present"],
+    [audit.hasClaudeCommandsDir && !audit.hasManagedEccWorkflows, ".claude/commands present"],
     [audit.hasClaudeHooksDir, ".claude/hooks present"],
     [audit.hasClaudeScriptsDir, ".claude/scripts present"],
     [audit.hasClaudeRulesDir && !audit.hasOnlyEccRulesDir, "non-ECC .claude/rules present"],

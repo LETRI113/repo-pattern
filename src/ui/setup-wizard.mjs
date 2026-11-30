@@ -8,7 +8,7 @@ import { BYPASS_USER_SCOPE_DISCLOSURE, claudeVersionSupportsUserScope } from "..
 const { version } = createRequire(import.meta.url)("../../package.json");
 
 const PIPELINE_OPTIONS = [
-  { value: "ecc", label: "ECC", hint: "project-scoped plugin with optional project rules" },
+  { value: "ecc", label: "ECC", hint: "project-local rules, workflows, skills & agents (standalone)" },
   { value: "gstack", label: "gstack", hint: "project-local at .claude/skills/gstack; requires Git and Bun" }
 ];
 const MODEL_SETTING_NAMES = new Set([
