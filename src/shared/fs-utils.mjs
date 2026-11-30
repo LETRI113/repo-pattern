@@ -177,6 +177,9 @@ async function assertCopyDestinationIsNotSymlink(target) {
   let current = parsed.root;
   for (const part of target.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
     current = path.join(current, part);
+    if (process.platform === "darwin" && (current === "/var" || current === "/tmp" || current === "/etc")) {
+      continue;
+    }
     try {
       if ((await fs.lstat(current)).isSymbolicLink()) {
         throw new Error(`copy destination must not be a symlink: ${current}`);

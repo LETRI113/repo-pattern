@@ -1,7 +1,7 @@
 {
-  "name": "@negikirin/repo-pattern",
+  "name": "@letri113/repo-pattern",
   "version": "1.2.7",
-  "description": "Minimal ECC-first Claude Code project setup and migrator",
+  "description": "Personal ECC-standalone Claude Code project setup and migrator (customized from @negikirin/repo-pattern)",
   "type": "module",
   "bin": {
     "repo-pattern": "bin/repo-pattern.mjs"
@@ -20,15 +20,15 @@
     "eval:select": "node scripts/select-evals.mjs"
   },
   "license": "MIT",
-  "author": "NegiKirin",
+  "author": "Le Tri (customized from NegiKirin)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NegiKirin/repo-pattern.git"
+    "url": "git+https://github.com/LETRI113/repo-pattern.git"
   },
   "bugs": {
-    "url": "https://github.com/NegiKirin/repo-pattern/issues"
+    "url": "https://github.com/LETRI113/repo-pattern/issues"
   },
-  "homepage": "https://github.com/NegiKirin/repo-pattern#readme",
+  "homepage": "https://github.com/LETRI113/repo-pattern#readme",
   "keywords": [
     "repo-pattern",
     "claude-code",
@@ -55,6 +55,7 @@
     "bin/repo-pattern.mjs",
     "src/",
     ".claude.example/CLAUDE.md",
+    ".claude.example/rules/workflow.md",
     ".claude.example/settings.example.json",
     ".claude.example/settings.local.example.json",
     ".claude.example/hooks/remove-generated-attribution.mjs",

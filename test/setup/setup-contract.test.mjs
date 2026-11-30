@@ -41,12 +41,14 @@ const data = {
   ]
 };
 
+const stripAnsi = (value) => String(value || "").replace(/\x1B\[[0-9;]*m/g, "");
+
 async function waitForFrame(renderer, pattern, attempts = 100) {
   for (let attempt = 0; attempt < attempts; attempt++) {
-    if (pattern.test(renderer.lastFrame())) return;
+    if (pattern.test(stripAnsi(renderer.lastFrame()))) return;
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.match(renderer.lastFrame(), pattern);
+  assert.match(stripAnsi(renderer.lastFrame()), pattern);
 }
 
 const initial = {

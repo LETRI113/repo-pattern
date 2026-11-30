@@ -45,7 +45,7 @@ async function makeFixture(root, name) {
 }
 
 async function runCoverageCliChecks() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-coverage-cli-"));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-coverage-cli-")));
   try {
     // protects=coverage CLI includes modified and untracked production files; fails_when=untracked file omitted or valid fixture coverage rejected; no_claim=coverage quality outside the changed-file CLI.
     const successFixture = await makeFixture(root, "success");

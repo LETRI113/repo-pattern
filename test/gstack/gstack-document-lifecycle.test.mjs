@@ -9,7 +9,7 @@ import { installGstackSafetyFixture, installGstackUpstreamSetupFixture, commitGs
 import { test } from "node:test";
 
 async function runGstackDocumentLifecycleChecks() {
-const root = await fs.mkdtemp(path.join(os.tmpdir(), "gstack-lifecycle-test-"));
+const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "gstack-lifecycle-test-")));
 const upstream = path.join(root, "upstream");
 const target = path.join(root, "project's checkout");
 const home = path.join(root, "home");

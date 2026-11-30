@@ -37,7 +37,7 @@ async function installOptionalSkillGitShim(root) {
   return { shimDir, fixtureRoot };
 }
 export async function runGstackProvisionChecks() {
-const gstackProvisionTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-gstack-provision-"));
+const gstackProvisionTarget = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-gstack-provision-")));
 const originalPath = process.env.PATH;
 try {
 const shim = await installOptionalSkillGitShim(gstackProvisionTarget);

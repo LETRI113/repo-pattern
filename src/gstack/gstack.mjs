@@ -83,6 +83,10 @@ async function assertNoSymlinkPath(target, relativePath) {
   }
 
   for (let current = root; ; current = path.dirname(current)) {
+    if (process.platform === "darwin" && (current === "/var" || current === "/tmp" || current === "/etc")) {
+      if (current === path.dirname(current)) break;
+      continue;
+    }
     try {
       if ((await fs.lstat(current)).isSymbolicLink()) {
         throw new Error(`gstack target path contains a symlink: ${current}`);
@@ -113,7 +117,11 @@ export async function isValidGstackCheckout(checkout, { run: runCommand = run, c
     await fs.access(path.join(checkout, "setup"), constants.X_OK);
     const insideWorkTree = runCommand("git", ["-C", checkout, "rev-parse", "--is-inside-work-tree"], { stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
     const workTreeRoot = runCommand("git", ["-C", checkout, "rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
-    if (String(insideWorkTree).trim() !== "true" || path.resolve(String(workTreeRoot).trim()) !== path.resolve(checkout)) return false;
+    const [resolvedWorkTree, resolvedCheckout] = await Promise.all([
+      fs.realpath(String(workTreeRoot).trim()),
+      fs.realpath(checkout)
+    ]);
+    if (String(insideWorkTree).trim() !== "true" || resolvedWorkTree !== resolvedCheckout) return false;
     if (commit) {
       const head = runCommand("git", ["-C", checkout, "rev-parse", "HEAD"], { stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
       if (String(head).trim() !== commit) return false;

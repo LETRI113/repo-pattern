@@ -159,7 +159,7 @@ export function applyLocalSettings(settings, localSettingsEnv) {
   return { ...settings, env };
 }
 
-export function reconcileLocalPluginSettings(settings = {}, { setupPipeline, optionalSkills = [] }) {
+export function reconcileLocalPluginSettings(settings = {}, { setupPipeline, optionalSkills = [], eccMode = "plugin" }) {
   const { attribution, ...withoutAttribution } = settings;
   const withoutManagedSkills = reconcilePluginSkillSettings(withoutAttribution, optionalSkills);
   const enabledPlugins = { ...(withoutManagedSkills.enabledPlugins || {}) };
@@ -167,7 +167,7 @@ export function reconcileLocalPluginSettings(settings = {}, { setupPipeline, opt
   delete enabledPlugins[ECC_PLUGIN.id];
   delete extraKnownMarketplaces[ECC_PLUGIN.marketplaceName];
   const withoutManagedPlugins = { ...withoutManagedSkills, enabledPlugins, extraKnownMarketplaces };
-  return setupPipeline === "ecc" || setupPipeline === "both"
+  return eccMode === "plugin" && (setupPipeline === "ecc" || setupPipeline === "both")
     ? applyEccPluginSettings(withoutManagedPlugins)
     : withoutManagedPlugins;
 }
@@ -196,7 +196,7 @@ export async function rejectClaudeSymlink(target, { dryRun = false } = {}) {
   }
 }
 
-export async function writeLocalSettings({ sourceRoot, target, localSettingsEnv = {}, effortLevel = "medium", setupPipeline, optionalSkills, dryRun, silent = false }) {
+export async function writeLocalSettings({ sourceRoot, target, localSettingsEnv = {}, effortLevel = "medium", setupPipeline, eccMode = "plugin", optionalSkills, dryRun, silent = false }) {
   if (isTracked(target, ".claude/settings.local.json")) throw new Error(".claude/settings.local.json is tracked. Untrack it before writing local provider settings.");
   const claudeDir = path.join(target, ".claude");
   await rejectClaudeSymlink(target, { dryRun });
@@ -207,7 +207,7 @@ export async function writeLocalSettings({ sourceRoot, target, localSettingsEnv 
       ...template,
       ...current,
       env: { ...(template.env || {}), ...(current.env || {}) }
-    }, localSettingsEnv), { setupPipeline, optionalSkills }),
+    }, localSettingsEnv), { setupPipeline, optionalSkills, eccMode }),
     effortLevel
   }), {
     dryRun,

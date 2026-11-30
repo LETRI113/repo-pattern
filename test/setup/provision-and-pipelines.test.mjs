@@ -31,16 +31,49 @@ test("provision and pipeline contracts preserve rollback and output semantics", 
 
 test("full setup installs the Agent sanitizer for every pipeline and dry-run stays inert", async () => {
   // protects=full setup sanitizer installation across pipelines and dry-run safety; fails_when=any pipeline omits the script/canonical hook or dry-run mutates files; no_claim=does not prove live provider dispatch
-  for (const setupPipeline of ["ecc", "gstack", "both", "none"]) {
-    const target = await fs.mkdtemp(path.join(os.tmpdir(), `repo-pattern-${setupPipeline}-hook-`));
-    try {
-      await provisionProject({ sourceRoot: repoRoot, target, setupPipeline, dryRun: false, mcpServers: [] });
-      const settings = JSON.parse(await fs.readFile(path.join(target, ".claude", "settings.json"), "utf8"));
-      assert.equal(settings.hooks.PreToolUse.filter((entry) => entry._repo_pattern_source === "agent-input-sanitization").length, 1);
-      assert.equal(await fs.readFile(path.join(target, ".claude", "hooks", "sanitize-agent-input.mjs"), "utf8"), await fs.readFile(path.join(repoRoot, ".claude.example", "hooks", "sanitize-agent-input.mjs"), "utf8"));
-    } finally {
-      await fs.rm(target, { recursive: true, force: true });
+  const prevPlaywright = process.env.GSTACK_SKIP_PLAYWRIGHT;
+  process.env.GSTACK_SKIP_PLAYWRIGHT = "1";
+  try {
+    for (const setupPipeline of ["ecc", "gstack", "both", "none"]) {
+      const target = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), `repo-pattern-${setupPipeline}-hook-`)));
+      const gstackGlobal = path.join(target, "..", `gstack-global-${path.basename(target)}`);
+      try {
+        let fixtureResolver;
+        if (setupPipeline === "gstack" || setupPipeline === "both") {
+          const checkout = path.join(gstackGlobal, ".claude", "skills", "gstack");
+          await fs.mkdir(checkout, { recursive: true });
+          await installGstackUpstreamSetupFixture(checkout);
+          await installGstackSafetyFixture(checkout);
+          await fs.writeFile(path.join(checkout, "SKILL.md"), "Fixture gstack\n");
+          await fs.mkdir(path.join(checkout, "review"), { recursive: true });
+          await fs.writeFile(path.join(checkout, "review", "SKILL.md"), "Fixture review\n");
+          for (const sidecar of GSTACK_REVIEW_SIDECARS) {
+            await fs.mkdir(path.dirname(path.join(checkout, sidecar)), { recursive: true });
+            await fs.writeFile(path.join(checkout, sidecar), `Fixture ${sidecar}`, "utf8");
+          }
+          spawnSync("git", ["init", "-q"], { cwd: checkout });
+          commitGstackFixture(checkout);
+          fixtureResolver = (options) => resolveGstackCheckout({ ...options, expectedCommit: null, globalCheckout: checkout, clone: () => { throw new Error("gstack fixture clone escape"); } });
+        }
+        if (setupPipeline === "ecc" || setupPipeline === "both") {
+          const cache = await writeEccGitFixture(target);
+          await fs.mkdir(path.join(cache, "rules", "common"), { recursive: true });
+          await fs.writeFile(path.join(cache, "rules", "common", "rule.md"), "rule\n");
+          spawnSync("git", ["add", "."], { cwd: cache, stdio: "ignore" });
+          spawnSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-qm", "rules"], { cwd: cache, stdio: "ignore" });
+        }
+        await provisionProject({ sourceRoot: repoRoot, target, setupPipeline, dryRun: false, mcpServers: [], ...(fixtureResolver ? { resolveGstackCheckout: fixtureResolver } : {}) });
+        const settings = JSON.parse(await fs.readFile(path.join(target, ".claude", "settings.json"), "utf8"));
+        assert.equal(settings.hooks.PreToolUse.filter((entry) => entry._repo_pattern_source === "agent-input-sanitization").length, 1);
+        assert.equal(await fs.readFile(path.join(target, ".claude", "hooks", "sanitize-agent-input.mjs"), "utf8"), await fs.readFile(path.join(repoRoot, ".claude.example", "hooks", "sanitize-agent-input.mjs"), "utf8"));
+      } finally {
+        await fs.rm(target, { recursive: true, force: true });
+        await fs.rm(gstackGlobal, { recursive: true, force: true });
+      }
     }
+  } finally {
+    if (prevPlaywright === undefined) delete process.env.GSTACK_SKIP_PLAYWRIGHT;
+    else process.env.GSTACK_SKIP_PLAYWRIGHT = prevPlaywright;
   }
   const dryRunTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-hook-dry-run-"));
   try {

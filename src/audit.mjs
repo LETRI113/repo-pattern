@@ -35,12 +35,17 @@ async function fileContains(file, regex) {
   return regex.test(text);
 }
 
-async function isOnlyEccRulesDir(target) {
+async function isOnlyEccRulesDir(target, allowWorkflowRule = false) {
   const rulesDir = path.join(target, ".claude", "rules");
   if (!exists(rulesDir)) return false;
   try {
     const entries = await fs.readdir(rulesDir, { withFileTypes: true });
-    return entries.length === 1 && entries[0].name === "ecc" && entries[0].isDirectory();
+    const hasEcc = entries.some((entry) => entry.name === "ecc" && entry.isDirectory());
+    const onlyAllowed = entries.every((entry) =>
+      (entry.name === "ecc" && entry.isDirectory()) ||
+      (allowWorkflowRule && entry.name === "workflow.md" && entry.isFile())
+    );
+    return hasEcc && onlyAllowed;
   } catch {
     return false;
   }
@@ -76,8 +81,10 @@ export async function auditProject(target, { output = null, silent = false } = {
   const gstack = usesGstack ? await validateProjectGstack(target) : null;
   const skillsRoot = path.join(target, ".claude", "skills");
   const actualSkillDirs = await listDirNames(skillsRoot);
+  const managedEccSkills = Array.isArray(lock.ecc?.appliedSkills) ? lock.ecc.appliedSkills : [];
   const expectedSkillDirs = [
     ...expectedOptionalSkillDirs(repoPattern?.optionalSkills || []),
+    ...managedEccSkills,
     ...(gstack?.wrappers || []).map((wrapper) => path.relative(skillsRoot, path.join(target, wrapper)).split(path.sep)[0]),
     ...(usesGstack ? ["gstack"] : [])
   ].sort();
@@ -93,6 +100,8 @@ export async function auditProject(target, { output = null, silent = false } = {
     ? await fileContains(path.join(target, ".mcp.json"), HARDCODED_PATH_RE)
     : false;
 
+  const hasManagedEccWorkflows = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache" && (lock.ecc?.appliedCommands || []).length > 0;
+  const allowWorkflowRule = repoPattern?.ecc?.installMode === "standalone" || hasManagedEccWorkflows;
   const result = {
     target,
     hasClaudeDir: exists(path.join(target, ".claude")),
@@ -107,6 +116,8 @@ export async function auditProject(target, { output = null, silent = false } = {
     expectedSkillDirs,
     hasOnlyManagedSkills,
     hasClaudeCommandsDir: exists(path.join(target, ".claude", "commands")),
+    hasManagedEccWorkflows,
+    hasClaudeWorkflowRule: exists(path.join(target, ".claude", "rules", "workflow.md")),
     hasClaudeHooksDir: exists(path.join(target, ".claude", "hooks")),
     hasOnlyGeneratedAttributionHookFile: await hasOnlyGeneratedAttributionHookFile(target),
     hasClaudeScriptsDir: exists(path.join(target, ".claude", "scripts")),
@@ -114,7 +125,7 @@ export async function auditProject(target, { output = null, silent = false } = {
     hasClaudeAgentsDir,
     agentEntries,
     hasManagedEccAgents: lock.ecc?.agentsSyncedBy === "repo-pattern-auto-cache" || (lock.ecc?.appliedAgents || []).length > 0,
-    hasOnlyEccRulesDir: await isOnlyEccRulesDir(target),
+    hasOnlyEccRulesDir: await isOnlyEccRulesDir(target, allowWorkflowRule),
     hasManagedEccRules: lock.ecc?.rulesSyncedBy === "repo-pattern-auto-cache" || (lock.ecc?.appliedRules || []).length > 0,
     hasClaudeEccRulesDir,
     eccRulePackDirs,
@@ -129,11 +140,11 @@ export async function auditProject(target, { output = null, silent = false } = {
   const legacy = (
     (result.hasSettingsHooks && !usesGstack && !result.hasOnlyGeneratedAttributionHooks && !result.hasRepoPatternJson) ||
     (result.hasClaudeSkillsDir && !repoPattern && !allowSourceSkills) ||
-    result.hasClaudeCommandsDir ||
+    (result.hasClaudeCommandsDir && !result.hasManagedEccWorkflows) ||
     (result.hasClaudeHooksDir && !result.hasOnlyGeneratedAttributionHookFile) ||
     result.hasClaudeScriptsDir ||
     (result.hasClaudeRulesDir && (repoPattern
-      ? (result.hasClaudeEccRulesDir && !result.hasManagedEccRules)
+      ? ((result.hasClaudeEccRulesDir && !result.hasManagedEccRules) || (allowWorkflowRule && !result.hasOnlyEccRulesDir && result.hasClaudeEccRulesDir))
       : !result.hasOnlyEccRulesDir))
   );
 

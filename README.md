@@ -9,14 +9,21 @@
 <img alt="License" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
 
-**Set up a minimal, project-local Claude Code workspace.**
+**Set up a self-contained, project-local Claude Code workspace (customized for `@letri113` from [`NegiKirin/repo-pattern`](https://github.com/NegiKirin/repo-pattern)).**
 
-`repo-pattern` initializes or migrates a project with explicitly selected MCP servers, an optional ECC or gstack workflow, and gitignored machine-local configuration. It preserves an existing root `CLAUDE.md` and keeps managed setup state isolated from application source files.
+`repo-pattern` initializes or migrates a project with explicitly selected MCP servers, **standalone ECC** rules/workflows/skills/agents (default) or `plugin` / `gstack` pipelines, non-worktree guardrails, and gitignored machine-local configuration.
+
+### Key Personal Customizations (`LETRI113/repo-pattern`)
+- **Standalone ECC by default (`--ecc-mode standalone`):** syncs stack-detected ECC rules (`.claude/rules/ecc/`), curated JS/TS/React/Node workflow slash commands (`.claude/commands/`, 34 workflows), supporting ECC skills (`.claude/skills/`, 20 skills), and curated agents (`.claude/agents/`, 21 agents) — while keeping `enabledPlugins: {}` without heavy plugin overhead. Use `--ecc-mode plugin` to opt back into upstream `ecc@ecc` plugin mode.
+- **Non-worktree guardrails:** adds `.claude/rules/workflow.md`, denies `EnterWorktree`/`ExitWorktree`/`Agent(claude)`/`Agent(fork)` in `.claude/settings.json`, and keeps the `sanitize-agent-input.mjs` hook that strips `isolation` and `effort`.
+- **macOS `/var` temp symlink compatibility:** resolves macOS `/var` / `/tmp` / `/etc` ancestor symlinks cleanly without weakening workspace symlink checks.
 
 ## Quick start
 
 ```bash
-npm install -g @negikirin/repo-pattern
+npm install -g git+ssh://git@github.com/LETRI113/repo-pattern.git
+# or link locally:
+npm link
 repo-pattern setup
 ```
 
@@ -61,6 +68,8 @@ Common options:
 --target /path/to/project
 --mcp context7             # repeat for each selected server
 --setup-pipeline ecc       # ecc (default), gstack, both, or none
+--ecc-mode standalone      # standalone (default) or plugin
+--all-agents               # sync all upstream ECC agents instead of curated roster
 --with-plan-tune-hooks     # requires gstack or both
 --with-rules               # install auto-detected ECC rules for gstack or none
 --with-skill ui-ux-pro-max
@@ -98,13 +107,15 @@ target-project/
 ├── CLAUDE.md                     # created empty if missing
 ├── .claude/
 │   ├── CLAUDE.md
-│   ├── settings.json             # generated, gitignored
+│   ├── settings.json             # generated, gitignored (denies EnterWorktree/ExitWorktree)
 │   ├── settings.local.json       # local provider settings, gitignored
 │   ├── hooks/remove-generated-attribution.mjs
 │   ├── hooks/sanitize-agent-input.mjs # installed by setup
+│   ├── rules/workflow.md         # standalone non-worktree & subagent guardrails
 │   ├── rules/ecc/                # when ECC rules are applied
+│   ├── commands/                 # curated ECC slash workflows (standalone mode)
 │   ├── agents/                   # when ECC rules are applied
-│   └── skills/                   # selected local skills and gstack
+│   └── skills/                   # ECC workflow skills, optional skills, and gstack
 ├── .mcp.json                     # generated, gitignored
 └── .repo-pattern/
     ├── .gitignore

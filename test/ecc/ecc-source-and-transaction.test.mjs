@@ -387,10 +387,10 @@ if (process.platform !== "win32") {
 
 const manifestOrderTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-agent-manifest-order-"));
 try {
-  await fs.writeFile(path.join(manifestOrderTarget, "A.md"), "upper", "utf8");
+  await fs.writeFile(path.join(manifestOrderTarget, "B.md"), "upper", "utf8");
   await fs.writeFile(path.join(manifestOrderTarget, "a.md"), "lower", "utf8");
   const manifest = await buildAgentManifest(manifestOrderTarget);
-  assert.deepEqual(manifest.map((entry) => entry.path), ["A.md", "a.md"]);
+  assert.deepEqual(manifest.map((entry) => entry.path), ["B.md", "a.md"]);
   assert.equal(validateAgentManifest(manifest), true);
 } finally {
   await fs.rm(manifestOrderTarget, { recursive: true, force: true });

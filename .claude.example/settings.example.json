@@ -8,7 +8,9 @@
   "permissions": {
     "deny": [
       "Agent(claude)",
-      "Agent(fork)"
+      "Agent(fork)",
+      "EnterWorktree",
+      "ExitWorktree"
     ],
     "ask": [
       "Bash(git push *)",

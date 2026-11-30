@@ -56,8 +56,11 @@ export function isValidEccAgentProvenance(ecc) {
 
 export async function clearEccRules({ target, dryRun = false, silent = false }) {
   const destRoot = path.join(target, ".claude", "rules", "ecc");
-  await backupPaths(target, [".claude/rules/ecc"], { dryRun, silent });
+  const lock = await readRepoLock(target, {});
+  const clearWorkflows = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache";
+  await backupPaths(target, [".claude/rules/ecc", ...(clearWorkflows ? [".claude/commands"] : [])], { dryRun, silent });
   await removePath(destRoot, { dryRun, silent });
+  if (clearWorkflows) await removePath(path.join(target, ".claude", "commands"), { dryRun, silent });
   if (!dryRun) {
     try {
       await fs.rmdir(path.join(target, ".claude", "rules"));
@@ -71,23 +74,25 @@ export async function clearEccRules({ target, dryRun = false, silent = false }) 
     repoConfig.ecc = ecc;
     await writeJson(repoConfigPath(target), repoConfig, { dryRun, silent });
   }
-  const lock = await readRepoLock(target, {});
   if (lock.ecc) {
-    const { rulesSyncedBy, rulesProfile, rulesScope, recommendedRules, appliedRules, detectedStack, rulesSource, rulesCache, rulesAppliedAt, ...ecc } = clearAgentMetadata(lock.ecc);
+    const { rulesSyncedBy, rulesProfile, rulesScope, recommendedRules, appliedRules, detectedStack, rulesSource, rulesCache, rulesAppliedAt, workflowsSyncedBy, appliedCommands, appliedSkills, ...ecc } = clearAgentMetadata(lock.ecc);
     lock.ecc = { ...ecc, rulesSyncedBy: null, rulesScope: "project", recommendedRules: [], appliedRules: [] };
     await writeJson(repoLockPath(target), lock, { dryRun, silent });
   }
 }
 
-export async function applyEccRules({ target, dryRun = false, ruleMode = "auto", rules = null, operations = {}, progress = null, silent = false, output = null }) {
+export async function applyEccRules({ target, dryRun = false, ruleMode = "auto", rules = null, eccMode = null, allAgents = false, sourceRoot = null, operations = {}, progress = null, silent = false, output = null }) {
   const summary = output?.summary || (() => {});
   const detection = await detectProject(target);
   const invalidRules = ruleMode === "manual" ? invalidEccRules(rules) : [];
   if (invalidRules.length > 0) throw new Error(`Unknown ECC rule pack(s): ${invalidRules.join(", ")}`);
   const selectedRules = ruleMode === "manual" ? normalizeEccRules(rules) : selectEccRules(detection);
+  const repoConfig = await readRepoConfig(target, {});
+  const resolvedEccMode = eccMode || repoConfig.ecc?.installMode || "plugin";
+  const isStandalone = resolvedEccMode === "standalone";
   if (!silent) {
     summary("Detected stack", [["Repo type", detection.repoType], ["Languages", list(detection.languages)], ["Frameworks", list(detection.frameworks)], ["Tools", list(detection.tools)], ["Package manager", detection.packageManager || "unknown"], ["Monorepo", detection.monorepo ? "yes" : "no"]], { progress });
-    summary("Selected ECC rules", [["Rules", selectedRules.join(", ")]], { progress });
+    summary("Selected ECC rules", [["Rules", selectedRules.join(", ")], ["Mode", resolvedEccMode]], { progress });
   }
   const cacheRoot = path.join(target, ".repo-pattern", "cache");
   const eccCacheResult = await ensureEccCache(target, { dryRun, progress, silent });
@@ -100,14 +105,31 @@ export async function applyEccRules({ target, dryRun = false, ruleMode = "auto",
     ? `${claudeMd}${claudeMd ? (claudeMd.endsWith("\n") ? "\n" : "\n\n") : ""}${USE_UV_RULES}\n`
     : claudeMd;
   if (dryRun && nextClaudeMd !== claudeMd && !silent) console.log(`[dry-run] append uv rules to ${claudeMdPath}`);
-  const repoConfig = await readRepoConfig(target, {});
-  const nextRepoConfig = { ...repoConfig, ecc: { ...(repoConfig.ecc || {}), rulesSync: "repo-pattern-auto-cache", rulesProfile: ruleMode, rulesScope: "project", copyRuntimeSurfaces: false } };
+  const nextRepoConfig = {
+    ...repoConfig,
+    ...(isStandalone ? {
+      runtime: {
+        ...(repoConfig.runtime || {}),
+        localCommands: true,
+        localRules: true,
+        localSkills: true
+      }
+    } : {}),
+    ecc: {
+      ...(repoConfig.ecc || {}),
+      installMode: resolvedEccMode,
+      rulesSync: "repo-pattern-auto-cache",
+      rulesProfile: ruleMode,
+      rulesScope: "project",
+      copyRuntimeSurfaces: isStandalone
+    }
+  };
   const lock = await readRepoLock(target, {});
   const nextLock = {
     ...lock,
-    ecc: { ...(lock.ecc || {}), rulesSyncedBy: "repo-pattern-auto-cache", rulesProfile: ruleMode, rulesScope: "project", recommendedRules: selectedRules, appliedRules: selectedRules, detectedStack: detection, rulesSource: ECC_REPO_URL, rulesCache: null, rulesAppliedAt: new Date().toISOString() }
+    ecc: { ...(lock.ecc || {}), installMode: resolvedEccMode, rulesSyncedBy: "repo-pattern-auto-cache", rulesProfile: ruleMode, rulesScope: "project", recommendedRules: selectedRules, appliedRules: selectedRules, detectedStack: detection, rulesSource: ECC_REPO_URL, rulesCache: null, rulesAppliedAt: new Date().toISOString() }
   };
-  const agentResult = await syncEccRulesAndAgents({ target, eccCache, selectedRules, repoConfig: nextRepoConfig, lock: nextLock, claudeMd, nextClaudeMd, dryRun, operations, progress, silent });
+  const agentResult = await syncEccRulesAndAgents({ target, eccCache, selectedRules, repoConfig: nextRepoConfig, lock: nextLock, claudeMd, nextClaudeMd, eccMode: resolvedEccMode, allAgents, sourceRoot, dryRun, operations, progress, silent });
   if (!dryRun) {
     try {
       await removePath(cacheRoot, { silent });
@@ -116,7 +138,12 @@ export async function applyEccRules({ target, dryRun = false, ruleMode = "auto",
     }
   } else if (!silent) console.log(`[dry-run] rm -rf ${cacheRoot}`);
   if (!silent) {
-    summary("Applied ECC rules and agents", [["Rules", selectedRules.join(", ")], ["Agents", dryRun ? "staged preview" : `${agentResult.manifest.length} files`], ["Internal dir", ".repo-pattern/cache/ removed after commit"]], { progress });
+    summary("Applied ECC rules and agents", [
+      ["Rules", selectedRules.join(", ")],
+      ["Agents", dryRun ? "staged preview" : `${agentResult.manifest.length} files`],
+      ...(isStandalone ? [["Commands", dryRun ? "staged preview" : `${agentResult.appliedCommands.length} workflows`], ["Skills", dryRun ? "staged preview" : `${agentResult.appliedSkills.length} skills`]] : []),
+      ["Internal dir", ".repo-pattern/cache/ removed after commit"]
+    ], { progress });
   }
-  return { detection, selectedRules, destRoot, rulesSource: ECC_REPO_URL, rulesCache: null, agentsRevision: agentResult.revision, appliedAgents: agentResult.manifest, ...(cacheWarning ? { warnings: [cacheWarning] } : {}) };
+  return { detection, selectedRules, destRoot, rulesSource: ECC_REPO_URL, rulesCache: null, agentsRevision: agentResult.revision, appliedAgents: agentResult.manifest, appliedCommands: agentResult.appliedCommands || [], appliedSkills: agentResult.appliedSkills || [], ...(cacheWarning ? { warnings: [cacheWarning] } : {}) };
 }

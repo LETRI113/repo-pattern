@@ -163,7 +163,7 @@ try {
     await fs.mkdir(path.join(pythonEccCache, "rules", rule), { recursive: true });
   }
   await fs.mkdir(path.join(pythonEccCache, "agents", "nested"), { recursive: true });
-  await fs.writeFile(path.join(pythonEccCache, "agents", "A.md"), "upper", "utf8");
+  await fs.writeFile(path.join(pythonEccCache, "agents", "B.md"), "upper", "utf8");
   await fs.writeFile(path.join(pythonEccCache, "agents", "a.md"), "lower", "utf8");
   await fs.writeFile(path.join(pythonEccCache, "agents", "nested", "agent.md"), "agent", "utf8");
   spawnSync("git", ["init"], { cwd: pythonEccCache, stdio: "ignore" });
@@ -177,7 +177,7 @@ try {
   const agentLock = JSON.parse(await fs.readFile(path.join(pythonRulesTarget, ".repo-pattern", ".repo-pattern.lock.json"), "utf8"));
   assert.equal(agentLock.ecc.agentsSource, "https://github.com/affaan-m/ECC.git");
   assert.match(agentLock.ecc.agentsRevision, /^[a-f0-9]{40}$/);
-  assert.deepEqual(agentLock.ecc.appliedAgents.map((entry) => entry.path), ["A.md", "a.md", "nested/agent.md"]);
+  assert.deepEqual(agentLock.ecc.appliedAgents.map((entry) => entry.path), ["B.md", "a.md", "nested/agent.md"]);
   await fs.access(path.join(pythonRulesTarget, ".claude", "agents", "nested", "agent.md"));
   await assert.rejects(() => fs.access(path.join(pythonRulesTarget, ".claude", "skills", "ecc")), { code: "ENOENT" });
   await doctorProject(pythonRulesTarget);
@@ -192,7 +192,7 @@ try {
     await fs.mkdir(path.join(pythonEccCache, "rules", rule), { recursive: true });
   }
   await fs.mkdir(path.join(pythonEccCache, "agents", "nested"), { recursive: true });
-  await fs.writeFile(path.join(pythonEccCache, "agents", "A.md"), "upper", "utf8");
+  await fs.writeFile(path.join(pythonEccCache, "agents", "B.md"), "upper", "utf8");
   await fs.writeFile(path.join(pythonEccCache, "agents", "a.md"), "lower", "utf8");
   await fs.writeFile(path.join(pythonEccCache, "agents", "nested", "agent.md"), "agent", "utf8");
   spawnSync("git", ["init"], { cwd: pythonEccCache, stdio: "ignore" });

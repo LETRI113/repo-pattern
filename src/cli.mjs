@@ -18,6 +18,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sourceRoot = path.resolve(__dirname, "..");
 const optionalSkillNames = OPTIONAL_SKILLS.map((skill) => skill.value).join(", ");
 const setupPipelineNames = ["ecc", "gstack", "both", "none"];
+const eccModes = ["standalone", "plugin"];
 const DEFAULT_MCP_SERVERS = ["context7", "tavily", "gitnexus"];
 
 function requiredOptionValue(rest, index, arg) {
@@ -43,6 +44,8 @@ async function parseArgs(argv) {
     target: ".",
     mcpServers: [],
     setupPipeline: "ecc",
+    eccMode: null,
+    allAgents: false,
     planTuneHooks: false,
     dryRun: false,
     force: false,
@@ -58,6 +61,8 @@ async function parseArgs(argv) {
     if (arg === "--target") options.target = requiredOptionValue(rest, i++, arg);
     else if (arg === "--mcp") options.mcpServers.push(requiredOptionValue(rest, i++, arg));
     else if (arg === "--setup-pipeline") options.setupPipeline = requiredOptionValue(rest, i++, arg);
+    else if (arg === "--ecc-mode") options.eccMode = requiredOptionValue(rest, i++, arg);
+    else if (arg === "--all-agents") options.allAgents = true;
     else if (arg === "--with-plan-tune-hooks") options.planTuneHooks = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--force") options.force = true;
@@ -86,6 +91,11 @@ async function parseArgs(argv) {
 
   if (!setupPipelineNames.includes(options.setupPipeline)) {
     console.error(`Unknown setup pipeline: ${options.setupPipeline}. Available: ${setupPipelineNames.join(", ")}`);
+    process.exit(2);
+  }
+
+  if (options.eccMode && !eccModes.includes(options.eccMode)) {
+    console.error(`Unknown ECC mode: ${options.eccMode}. Available: ${eccModes.join(", ")}`);
     process.exit(2);
   }
 
@@ -149,6 +159,8 @@ Options:
                                   gstack: project-local at .claude/skills/gstack
                                   both: project-scoped ECC + project-local gstack
                                   none: base project metadata only
+  --ecc-mode <standalone|plugin>  ECC mode. Default: standalone (curated rules, commands, skills, agents; no ecc@ecc plugin bloat)
+  --all-agents                    Sync all upstream ECC agents instead of the curated JS/TS/React/Node roster
   --with-plan-tune-hooks          Add gstack PreToolUse/PostToolUse hooks to .claude/settings.json
                                   Requires --setup-pipeline gstack or both. Default: not installed
 
@@ -182,7 +194,7 @@ async function main() {
         break;
       }
       case "setup":
-        await setupProject({ sourceRoot, ...options });
+        await setupProject({ sourceRoot, ...options, eccMode: options.eccMode || "standalone" });
         break;
       case "upgrade-gstack": {
         const current = await validateProjectGstack(options.target);
@@ -199,9 +211,12 @@ async function main() {
       case "mcp":
         await generateMcp({ sourceRoot, target: options.target, mcpServers: options.mcpServers.length > 0 ? options.mcpServers : DEFAULT_MCP_SERVERS, mcpValues: await readGeneratedMcpValues(options.target), yes: options.yes, dryRun: options.dryRun, output: { summary: printSummary, warn: console.warn } });
         break;
-      case "rules":
-        await applyEccRules({ target: options.target, dryRun: options.dryRun, output: { summary: printSummary } });
+      case "rules": {
+        const existingConfig = await readJson(path.join(options.target, ".repo-pattern", ".repo-pattern.json"), {});
+        const eccMode = options.eccMode || existingConfig.ecc?.installMode || "standalone";
+        await applyEccRules({ target: options.target, eccMode, allAgents: options.allAgents, sourceRoot, dryRun: options.dryRun, output: { summary: printSummary } });
         break;
+      }
       case "doctor":
         await doctorProject(options.target, { verbose: options.verbose, output: { doctor: printDoctor } });
         break;

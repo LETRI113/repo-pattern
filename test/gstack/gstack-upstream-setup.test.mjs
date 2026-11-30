@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 // Protects real upstream publication, not merely invoking setup before rewriting its output.
 async function runGstackUpstreamSetupChecks() {
-const root = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-upstream-local-"));
+const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-upstream-local-")));
 const target = path.join(root, "project");
 const home = path.join(root, "home");
 const checkout = path.join(target, ".claude/skills/gstack");

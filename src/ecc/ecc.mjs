@@ -47,8 +47,25 @@ async function ensureEccLocalSettings({ target, dryRun, silent = false }) {
   await appendGitignoreLine(target, ".claude/", { dryRun, silent });
 }
 
-export async function setupEcc({ target, dryRun = false, configurePlugin = true, silent = false, output = null }) {
+export async function setupEcc({ target, dryRun = false, configurePlugin = true, eccMode = "plugin", silent = false, output = null }) {
   const summary = output?.summary || (() => {});
+  if (eccMode === "standalone") {
+    if (!silent) summary("ECC", [["Mode", "standalone (project-local rules, agents, commands, skills)"]]);
+    await ensureRepoPatternGitignore(target, { dryRun, silent });
+    const lockPath = repoLockPath(target);
+    const lock = await readRepoLock(target, {});
+    const now = new Date().toISOString();
+    lock.ecc = {
+      ...(lock.ecc || {}),
+      installMode: "standalone",
+      status: dryRun ? "dry-run" : "standalone",
+      rulesSyncedBy: lock.ecc?.rulesSyncedBy || null,
+      hooks: "workspace-managed",
+      syncedAt: dryRun ? lock.ecc?.syncedAt || null : now
+    };
+    await writeJson(lockPath, lock, { dryRun, silent });
+    return dryRun ? "dry-run" : "standalone";
+  }
   if (configurePlugin) await ensureEccLocalSettings({ target, dryRun, silent });
   let status = hasEccPlugin() ? "installed" : "manual-plugin-install-required";
 

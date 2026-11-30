@@ -107,14 +107,26 @@ function workflowName(setupPipeline) {
   }[setupPipeline];
 }
 
-async function repoPatternConfig(sourceRoot, setupPipeline) {
+async function repoPatternConfig(sourceRoot, setupPipeline, eccMode = "plugin", shouldApplyRules = false) {
   const template = await readJson(path.join(sourceRoot, ".repo-pattern.example.json"), {});
-  const { ecc, mcp: templateMcp = {}, ...base } = template;
+  const { ecc, runtime = {}, mcp: templateMcp = {}, ...base } = template;
   const { profile: _profile, ...mcp } = templateMcp;
+  const isStandaloneEcc = (usesEcc(setupPipeline) || shouldApplyRules) && eccMode === "standalone";
   return {
     ...base,
+    runtime: {
+      ...runtime,
+      ...(isStandaloneEcc ? { localCommands: true, localRules: true, localSkills: true } : {})
+    },
     workflow: workflowName(setupPipeline),
-    ...(usesEcc(setupPipeline) ? { ecc } : {}),
+    ...(usesEcc(setupPipeline) ? {
+      ecc: {
+        ...ecc,
+        installMode: eccMode,
+        hooks: eccMode === "standalone" ? "workspace-managed" : "plugin-managed",
+        copyRuntimeSurfaces: eccMode === "standalone"
+      }
+    } : {}),
     mode: "target",
     mcp: {
       ...mcp,
@@ -123,7 +135,7 @@ async function repoPatternConfig(sourceRoot, setupPipeline) {
   };
 }
 
-function lockConfig(target, setupPipeline, lock = {}, pipelineStatus = {}, planTuneHooks = false) {
+function lockConfig(target, setupPipeline, lock = {}, pipelineStatus = {}, planTuneHooks = false, eccMode = "plugin") {
   const { profile: _profile, ...mcp } = lock.mcp || {};
   const status = typeof pipelineStatus === "string" ? { ecc: pipelineStatus, gstack: pipelineStatus } : pipelineStatus;
   const eccStatus = status.ecc || "not-run";
@@ -142,10 +154,10 @@ function lockConfig(target, setupPipeline, lock = {}, pipelineStatus = {}, planT
     ...(usesEcc(setupPipeline) ? {
       ecc: {
         ...(lock.ecc || {}),
-        installMode: "plugin",
+        installMode: eccMode,
         status: eccStatus,
-        hooks: "plugin-managed",
-        syncedAt: eccStatus === "installed" ? now : null
+        hooks: eccMode === "standalone" ? "workspace-managed" : "plugin-managed",
+        syncedAt: ["installed", "standalone"].includes(eccStatus) ? now : null
       }
     } : {}),
     ...(usesGstack(setupPipeline) ? {
@@ -236,7 +248,7 @@ async function removeProvisionSnapshot(snapshot) {
   if (snapshot) await fs.rm(snapshot.snapshotRoot, { recursive: true, force: true });
 }
 
-export async function provisionProject({ sourceRoot, target, setupPipeline = "ecc", planTuneHooks = false, mcpServers = [], mcpValues = {}, dryRun = false, force = false, migrate = false, localSettingsEnv = null, effortLevel = "medium", attributionConfig = { mode: "off" }, permissionConfig = { bypass: "deny" }, ruleMode = "auto", rules = null, applyRules = null, optionalSkills = [], interactiveSetup = false, output = null, progressAdapter = null, renderProgress = null, onBeforeSuccessSummary = null, resolveGstackCheckout, testHooks = {} }) {
+export async function provisionProject({ sourceRoot, target, setupPipeline = "ecc", eccMode = "plugin", allAgents = false, planTuneHooks = false, mcpServers = [], mcpValues = {}, dryRun = false, force = false, migrate = false, localSettingsEnv = null, effortLevel = "medium", attributionConfig = { mode: "off" }, permissionConfig = { bypass: "deny" }, ruleMode = "auto", rules = null, applyRules = null, optionalSkills = [], interactiveSetup = false, output = null, progressAdapter = null, renderProgress = null, onBeforeSuccessSummary = null, resolveGstackCheckout, testHooks = {} }) {
   const presentation = output || {};
   const createProgress = progressAdapter?.create || (() => null);
   if (!SETUP_PIPELINES.includes(setupPipeline)) throw new Error(`Unknown setup pipeline: ${setupPipeline}. Available: ${SETUP_PIPELINES.join(", ")}`);
@@ -327,24 +339,31 @@ export async function provisionProject({ sourceRoot, target, setupPipeline = "ec
     await writeClaudeSettings({ sourceRoot, target, attributionConfig, permissionConfig, dryRun, silent: interactiveSetup, testHook: testHooks.writeClaudeSettings });
     await copyGeneratedAttributionHook(sourceRoot, target, { dryRun, silent: interactiveSetup });
     await copyAgentInputHook(sourceRoot, target, { dryRun, silent: interactiveSetup, testHook: testHooks.copyAgentInputHook });
+    if (shouldApplyRules && eccMode === "standalone") {
+      await copyRecursive(
+        path.join(sourceRoot, ".claude.example", "rules", "workflow.md"),
+        path.join(target, ".claude", "rules", "workflow.md"),
+        { dryRun, silent: interactiveSetup }
+      );
+    }
     advanceWorkspace("Writing Claude settings");
     await appendGitignoreLine(target, ".claude/", { dryRun, silent: interactiveSetup });
-    await writeLocalSettings({ sourceRoot, target, localSettingsEnv, effortLevel, setupPipeline, optionalSkills, dryRun, silent: interactiveSetup });
+    await writeLocalSettings({ sourceRoot, target, localSettingsEnv, effortLevel, setupPipeline, eccMode, optionalSkills, dryRun, silent: interactiveSetup });
     advanceWorkspace("Writing local settings");
     await ensureRepoPatternGitignore(target, { dryRun, silent: interactiveSetup });
     advanceWorkspace("Writing workspace state");
     mcpResult = await generateMcp({ sourceRoot, target, mcpServers, mcpValues, dryRun, progress, silent: interactiveSetup, output: { ...presentation, summary: null } });
     if (mcpResult.warnings) setupWarnings.push(...mcpResult.warnings);
     workspace?.complete({ detail: dryRun ? "preview" : "completed" });
-    eccStatus = usesEcc(setupPipeline) ? await setupEcc({ sourceRoot, target, dryRun, configurePlugin: false, silent: interactiveSetup, output: presentation }) : null;
-    await writePrivateJson(repoConfigPath(target), await repoPatternConfig(sourceRoot, setupPipeline), {
+    eccStatus = usesEcc(setupPipeline) ? await setupEcc({ sourceRoot, target, eccMode, dryRun, configurePlugin: false, silent: interactiveSetup, output: presentation }) : null;
+    await writePrivateJson(repoConfigPath(target), await repoPatternConfig(sourceRoot, setupPipeline, eccMode, shouldApplyRules), {
       dryRun,
       label: ".repo-pattern/.repo-pattern.json",
       parentLabel: ".repo-pattern",
       silent: interactiveSetup
     });
     const eccRulesResult = shouldApplyRules
-      ? await applyEccRules({ target, dryRun, ruleMode, rules, progress, silent: interactiveSetup, output: presentation })
+      ? await applyEccRules({ target, dryRun, ruleMode, rules, eccMode, allAgents, sourceRoot, progress, silent: interactiveSetup, output: presentation })
       : await clearEccRules({ target, dryRun, silent: interactiveSetup });
     if (eccRulesResult?.warnings) eccWarnings = eccRulesResult.warnings;
     if (hasPluginOnlySkills) progress?.beginGroup?.("skills");
@@ -406,7 +425,7 @@ export async function provisionProject({ sourceRoot, target, setupPipeline = "ec
       label: ".repo-pattern/.repo-pattern.lock.json",
       parentLabel: ".repo-pattern"
     });
-    await writePrivateJson(lockPath, lockConfig(target, setupPipeline, currentLock, { ecc: eccStatus, gstack: gstackStatus }, planTuneHooks), {
+    await writePrivateJson(lockPath, lockConfig(target, setupPipeline, currentLock, { ecc: eccStatus, gstack: gstackStatus }, planTuneHooks, eccMode), {
       dryRun,
       label: ".repo-pattern/.repo-pattern.lock.json",
       parentLabel: ".repo-pattern",
@@ -430,7 +449,7 @@ export async function provisionProject({ sourceRoot, target, setupPipeline = "ec
     label: ".repo-pattern/.repo-pattern.lock.json",
     parentLabel: ".repo-pattern"
   });
-  await writePrivateJson(lockPath, lockConfig(target, setupPipeline, currentLock, { ecc: eccStatus, gstack: gstackStatus }, planTuneHooks), {
+  await writePrivateJson(lockPath, lockConfig(target, setupPipeline, currentLock, { ecc: eccStatus, gstack: gstackStatus }, planTuneHooks, eccMode), {
     dryRun,
     label: ".repo-pattern/.repo-pattern.lock.json",
     parentLabel: ".repo-pattern",
