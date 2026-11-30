@@ -46,6 +46,7 @@ async function parseArgs(argv) {
     setupPipeline: "ecc",
     eccMode: null,
     allAgents: false,
+    rules: [],
     planTuneHooks: false,
     dryRun: false,
     force: false,
@@ -63,6 +64,7 @@ async function parseArgs(argv) {
     else if (arg === "--setup-pipeline") options.setupPipeline = requiredOptionValue(rest, i++, arg);
     else if (arg === "--ecc-mode") options.eccMode = requiredOptionValue(rest, i++, arg);
     else if (arg === "--all-agents") options.allAgents = true;
+    else if (arg === "--rules") options.rules.push(...requiredOptionValue(rest, i++, arg).split(",").map((value) => value.trim()).filter(Boolean));
     else if (arg === "--with-plan-tune-hooks") options.planTuneHooks = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--force") options.force = true;
@@ -159,8 +161,9 @@ Options:
                                   gstack: project-local at .claude/skills/gstack
                                   both: project-scoped ECC + project-local gstack
                                   none: base project metadata only
-  --ecc-mode <standalone|plugin>  ECC mode. Default: standalone (curated rules, commands, skills, agents; no ecc@ecc plugin bloat)
-  --all-agents                    Sync all upstream ECC agents instead of the curated JS/TS/React/Node roster
+  --ecc-mode <standalone|plugin>  ECC mode. Default: standalone (stack-matched rules, commands, skills, agents; no ecc@ecc plugin bloat)
+  --rules <a,b>                   Manually select ECC rule packs (also selects matching commands, skills, agents)
+  --all-agents                    Sync all upstream ECC agents instead of stack-matched roster
   --with-plan-tune-hooks          Add gstack PreToolUse/PostToolUse hooks to .claude/settings.json
                                   Requires --setup-pipeline gstack or both. Default: not installed
 
@@ -214,7 +217,9 @@ async function main() {
       case "rules": {
         const existingConfig = await readJson(path.join(options.target, ".repo-pattern", ".repo-pattern.json"), {});
         const eccMode = options.eccMode || existingConfig.ecc?.installMode || "standalone";
-        await applyEccRules({ target: options.target, eccMode, allAgents: options.allAgents, sourceRoot, dryRun: options.dryRun, output: { summary: printSummary } });
+        const ruleMode = options.rules.length > 0 ? "manual" : "auto";
+        const rules = options.rules.length > 0 ? [...new Set(["common", ...options.rules])] : null;
+        await applyEccRules({ target: options.target, ruleMode, rules, eccMode, allAgents: options.allAgents, sourceRoot, dryRun: options.dryRun, output: { summary: printSummary } });
         break;
       }
       case "doctor":

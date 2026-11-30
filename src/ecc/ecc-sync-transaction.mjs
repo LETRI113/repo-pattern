@@ -3,7 +3,7 @@ import path from "node:path";
 import { backupPaths, copyRecursive, ensureDir, ensureRepoPatternGitignore, exists, repoConfigPath, repoLockPath, writeJson } from "../shared/fs-utils.mjs";
 import { buildAgentManifest, inspectRegularTree } from "./ecc-agent-manifest.mjs";
 import { ECC_REPO_URL, assertEccSourceMatchesHead, validateEccAgentSource } from "./ecc-source.mjs";
-import { CURATED_ECC_AGENTS, collectStandaloneCommandSources, collectStandaloneSkillSources, copyCommandSources, copySkillSources, selectCuratedEntries, transformStandaloneAgentsRule } from "./ecc-workflows.mjs";
+import { selectEccWorkflowBundle, collectStandaloneCommandSources, collectStandaloneSkillSources, copyCommandSources, copySkillSources, selectCuratedEntries, transformStandaloneAgentsRule } from "./ecc-workflows.mjs";
 
 async function snapshotFile(file) {
   try {
@@ -106,12 +106,13 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, r
   }
   const { agentsRoot, revision } = await validateEccAgentSource(eccCache);
   const ruleSources = await validateRuleSource(path.join(eccCache, "rules"), selectedRules);
+  const stackBundle = isStandalone ? selectEccWorkflowBundle(selectedRules) : null;
   const rawAgentFiles = await inspectRegularTree(agentsRoot, { requireNonEmpty: true });
   const rawAgentRelatives = rawAgentFiles.map((file) => path.relative(agentsRoot, file).split(path.sep).join("/"));
-  const selectedAgentRelatives = isStandalone && !allAgents ? selectCuratedEntries(rawAgentRelatives, CURATED_ECC_AGENTS) : rawAgentRelatives;
+  const selectedAgentRelatives = isStandalone && !allAgents ? selectCuratedEntries(rawAgentRelatives, stackBundle.agents) : rawAgentRelatives;
   const agentFiles = rawAgentFiles.filter((file) => selectedAgentRelatives.includes(path.relative(agentsRoot, file).split(path.sep).join("/")));
-  const commandSources = isStandalone ? await collectStandaloneCommandSources(eccCache) : [];
-  const skillSources = isStandalone ? await collectStandaloneSkillSources(eccCache) : [];
+  const commandSources = isStandalone ? await collectStandaloneCommandSources(eccCache, stackBundle.commands) : [];
+  const skillSources = isStandalone ? await collectStandaloneSkillSources(eccCache, stackBundle.skills) : [];
   const ruleFiles = (await Promise.all(ruleSources.map(async ({ source }) => inspectRegularTree(source)))).flat();
   const totalFiles = agentFiles.length + ruleFiles.length + commandSources.length;
   const operation = progress?.beginOperation?.({ id: "ecc-sync", label: isStandalone ? "Staging ECC rules, workflows, skills, and agents" : "Staging ECC rules and agents", totalUnits: totalFiles + 4, unitLabel: "files", weight: 3 });

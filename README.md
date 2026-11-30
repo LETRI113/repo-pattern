@@ -14,7 +14,7 @@
 `repo-pattern` initializes or migrates a project with explicitly selected MCP servers, **standalone ECC** rules/workflows/skills/agents (default) or `plugin` / `gstack` pipelines, non-worktree guardrails, and gitignored machine-local configuration.
 
 ### Key Personal Customizations (`LETRI113/repo-pattern`)
-- **Standalone ECC by default (`--ecc-mode standalone`):** syncs stack-detected ECC rules (`.claude/rules/ecc/`), curated JS/TS/React/Node workflow slash commands (`.claude/commands/`, 34 workflows), supporting ECC skills (`.claude/skills/`, 20 skills), and curated agents (`.claude/agents/`, 21 agents) — while keeping `enabledPlugins: {}` without heavy plugin overhead. Use `--ecc-mode plugin` to opt back into upstream `ecc@ecc` plugin mode.
+- **Multi-stack Standalone ECC by default (`--ecc-mode standalone`):** auto-detects project languages/frameworks (JS/TS, React/Next/Vue/Nuxt/Angular, Python/FastAPI/Django/PyTorch/RAG, Go, Rust, Java/Kotlin, Dart/Flutter, C++, C#/F#, PHP, Ruby, Swift, Perl, ArkTS) and syncs stack-matched ECC rules (`.claude/rules/ecc/`), workflows (`.claude/commands/`), supporting ECC skills (`.claude/skills/`), and curated stack agents (`.claude/agents/`), while keeping `enabledPlugins: {}`. Use `--rules python,typescript` to override packs manually or `--ecc-mode plugin` to opt back into upstream `ecc@ecc`.
 - **Non-worktree guardrails:** adds `.claude/rules/workflow.md`, denies `EnterWorktree`/`ExitWorktree`/`Agent(claude)`/`Agent(fork)` in `.claude/settings.json`, and keeps the `sanitize-agent-input.mjs` hook that strips `isolation` and `effort`.
 - **macOS `/var` temp symlink compatibility:** resolves macOS `/var` / `/tmp` / `/etc` ancestor symlinks cleanly without weakening workspace symlink checks.
 
@@ -69,7 +69,8 @@ Common options:
 --mcp context7             # repeat for each selected server
 --setup-pipeline ecc       # ecc (default), gstack, both, or none
 --ecc-mode standalone      # standalone (default) or plugin
---all-agents               # sync all upstream ECC agents instead of curated roster
+--rules python,typescript  # manually choose ECC packs (rules + workflows + skills + agents)
+--all-agents               # sync all upstream ECC agents instead of stack-matched roster
 --with-plan-tune-hooks     # requires gstack or both
 --with-rules               # install auto-detected ECC rules for gstack or none
 --with-skill ui-ux-pro-max

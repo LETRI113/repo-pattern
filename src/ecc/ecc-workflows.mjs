@@ -3,89 +3,160 @@ import path from "node:path";
 import { ensureDir, exists } from "../shared/fs-utils.mjs";
 import { inspectRegularTree } from "./ecc-agent-manifest.mjs";
 
-export const CURATED_ECC_COMMANDS = [
-  "aside.md",
-  "build-fix.md",
-  "checkpoint.md",
-  "code-review.md",
-  "database-migration.md",
-  "feature-dev.md",
-  "feature-development.md",
-  "gan-build.md",
-  "gan-design.md",
-  "learn-eval.md",
-  "learn.md",
-  "orch-add-feature.md",
-  "orch-build-mvp.md",
-  "orch-change-feature.md",
-  "orch-fix-defect.md",
-  "orch-refine-code.md",
-  "plan-prd.md",
-  "plan.md",
-  "pr.md",
-  "prp-commit.md",
-  "prp-implement.md",
-  "prp-plan.md",
-  "prp-pr.md",
-  "prp-prd.md",
-  "react-build.md",
-  "react-review.md",
-  "react-test.md",
-  "refactor-clean.md",
-  "resume-session.md",
-  "review-pr.md",
-  "save-session.md",
-  "test-coverage.md",
-  "update-codemaps.md",
-  "update-docs.md"
-];
+const COMMON_BUNDLE = {
+  commands: [
+    "aside.md", "build-fix.md", "checkpoint.md", "code-review.md",
+    "database-migration.md", "feature-dev.md", "feature-development.md",
+    "gan-build.md", "gan-design.md", "learn-eval.md", "learn.md",
+    "orch-add-feature.md", "orch-build-mvp.md", "orch-change-feature.md",
+    "orch-fix-defect.md", "orch-refine-code.md", "plan-prd.md", "plan.md",
+    "pr.md", "prp-commit.md", "prp-implement.md", "prp-plan.md", "prp-pr.md",
+    "prp-prd.md", "refactor-clean.md", "resume-session.md", "review-pr.md",
+    "save-session.md", "test-coverage.md", "update-codemaps.md", "update-docs.md"
+  ],
+  skills: [
+    "api-design", "backend-patterns", "coding-standards", "database-migrations",
+    "docker-patterns", "e2e-testing", "orch-add-feature", "orch-build-mvp",
+    "orch-change-feature", "orch-fix-defect", "orch-pipeline", "orch-refine-code",
+    "postgres-patterns", "security-review", "tdd-workflow", "verification-loop"
+  ],
+  agents: [
+    "architect.md", "build-error-resolver.md", "code-architect.md",
+    "code-explorer.md", "code-reviewer.md", "database-reviewer.md",
+    "doc-updater.md", "e2e-runner.md", "gan-evaluator.md", "gan-generator.md",
+    "gan-planner.md", "performance-optimizer.md", "planner.md",
+    "pr-test-analyzer.md", "refactor-cleaner.md", "security-reviewer.md",
+    "silent-failure-hunter.md", "tdd-guide.md", "type-design-analyzer.md"
+  ]
+};
 
-export const CURATED_ECC_SKILLS = [
-  "accessibility",
-  "api-design",
-  "backend-patterns",
-  "database-migrations",
-  "e2e-testing",
-  "frontend-a11y",
-  "frontend-patterns",
-  "orch-add-feature",
-  "orch-build-mvp",
-  "orch-change-feature",
-  "orch-fix-defect",
-  "orch-pipeline",
-  "orch-refine-code",
-  "postgres-patterns",
-  "react-patterns",
-  "react-testing",
-  "security-review",
-  "tdd-workflow",
-  "typescript-patterns",
-  "verification-loop"
-];
+const STACK_BUNDLES = {
+  typescript: {
+    agents: ["typescript-reviewer.md"],
+    skills: ["typescript-patterns"]
+  },
+  react: {
+    commands: ["react-build.md", "react-review.md", "react-test.md"],
+    agents: ["react-build-resolver.md", "react-reviewer.md", "a11y-architect.md"],
+    skills: ["react-patterns", "react-testing", "react-performance", "frontend-patterns", "frontend-a11y", "accessibility"]
+  },
+  web: {
+    commands: ["react-build.md", "react-review.md", "react-test.md"],
+    agents: ["react-build-resolver.md", "react-reviewer.md", "a11y-architect.md"],
+    skills: ["frontend-patterns", "frontend-a11y", "accessibility"]
+  },
+  "react-native": {
+    commands: ["react-build.md", "react-review.md", "react-test.md"],
+    agents: ["react-build-resolver.md", "react-reviewer.md"],
+    skills: ["react-native-patterns", "react-patterns", "react-testing"]
+  },
+  vue: {
+    commands: ["vue-review.md"],
+    agents: ["vue-reviewer.md"],
+    skills: ["vue-patterns", "ui-to-vue"]
+  },
+  nuxt: {
+    commands: ["vue-review.md"],
+    agents: ["vue-reviewer.md"],
+    skills: ["nuxt4-patterns", "vue-patterns", "ui-to-vue"]
+  },
+  angular: {
+    skills: ["angular-developer"]
+  },
+  python: {
+    commands: ["python-review.md", "fastapi-review.md"],
+    agents: [
+      "python-reviewer.md", "fastapi-reviewer.md", "django-reviewer.md",
+      "django-build-resolver.md", "pytorch-build-resolver.md",
+      "mle-reviewer.md", "rag-pipeline-reviewer.md"
+    ],
+    skills: [
+      "python-patterns", "python-testing", "fastapi-patterns",
+      "django-patterns", "django-security", "django-tdd", "django-verification",
+      "pytorch-patterns", "mle-workflow", "ai-first-engineering", "ai-regression-testing"
+    ]
+  },
+  golang: {
+    commands: ["go-build.md", "go-review.md", "go-test.md"],
+    agents: ["go-build-resolver.md", "go-reviewer.md"],
+    skills: ["golang-patterns", "golang-testing"]
+  },
+  rust: {
+    commands: ["rust-build.md", "rust-review.md", "rust-test.md"],
+    agents: ["rust-build-resolver.md", "rust-reviewer.md"],
+    skills: ["rust-patterns", "rust-testing"]
+  },
+  java: {
+    commands: ["gradle-build.md"],
+    agents: ["java-build-resolver.md", "java-reviewer.md"],
+    skills: ["java-coding-standards", "springboot-security", "springboot-tdd", "springboot-verification"]
+  },
+  kotlin: {
+    commands: ["kotlin-build.md", "kotlin-review.md", "kotlin-test.md", "gradle-build.md"],
+    agents: ["kotlin-build-resolver.md", "kotlin-reviewer.md"],
+    skills: ["kotlin-patterns", "kotlin-testing", "kotlin-coroutines-flows", "kotlin-ktor-patterns"]
+  },
+  dart: {
+    commands: ["flutter-build.md", "flutter-review.md", "flutter-test.md"],
+    agents: ["dart-build-resolver.md", "flutter-reviewer.md"],
+    skills: ["dart-flutter-patterns", "flutter-dart-code-review"]
+  },
+  cpp: {
+    commands: ["cpp-build.md", "cpp-review.md", "cpp-test.md"],
+    agents: ["cpp-build-resolver.md", "cpp-reviewer.md"],
+    skills: ["cpp-coding-standards", "cpp-testing"]
+  },
+  csharp: {
+    agents: ["csharp-reviewer.md"],
+    skills: ["csharp-testing"]
+  },
+  fsharp: {
+    agents: ["fsharp-reviewer.md"],
+    skills: ["fsharp-testing"]
+  },
+  php: {
+    agents: ["php-reviewer.md"],
+    skills: ["laravel-security", "laravel-tdd", "laravel-verification"]
+  },
+  ruby: {
+    agents: ["ruby-reviewer.md"],
+    skills: ["rails-patterns", "rails-security"]
+  },
+  swift: {
+    agents: ["swift-build-resolver.md", "swift-reviewer.md"],
+    skills: ["swiftui-patterns", "swift-concurrency-6-2", "swift-actor-persistence", "swift-protocol-di-testing"]
+  },
+  perl: {
+    skills: ["perl-patterns", "perl-security", "perl-testing"]
+  },
+  arkts: {
+    agents: ["harmonyos-app-resolver.md"]
+  }
+};
 
-export const CURATED_ECC_AGENTS = [
-  "architect.md",
-  "build-error-resolver.md",
-  "code-architect.md",
-  "code-explorer.md",
-  "code-reviewer.md",
-  "database-reviewer.md",
-  "doc-updater.md",
-  "e2e-runner.md",
-  "gan-evaluator.md",
-  "gan-generator.md",
-  "gan-planner.md",
-  "planner.md",
-  "pr-test-analyzer.md",
-  "react-build-resolver.md",
-  "react-reviewer.md",
-  "refactor-cleaner.md",
-  "security-reviewer.md",
-  "silent-failure-hunter.md",
-  "tdd-guide.md",
-  "type-design-analyzer.md",
-  "typescript-reviewer.md"
-];
+export function selectEccWorkflowBundle(selectedRules = ["common", "typescript", "react", "web"]) {
+  const rules = new Set(["common", ...(selectedRules || [])]);
+  const commands = new Set(COMMON_BUNDLE.commands);
+  const skills = new Set(COMMON_BUNDLE.skills);
+  const agents = new Set(COMMON_BUNDLE.agents);
+  for (const rule of rules) {
+    const bundle = STACK_BUNDLES[rule];
+    if (!bundle) continue;
+    for (const cmd of bundle.commands || []) commands.add(cmd);
+    for (const sk of bundle.skills || []) skills.add(sk);
+    for (const ag of bundle.agents || []) agents.add(ag);
+  }
+  return {
+    commands: [...commands].sort(),
+    skills: [...skills].sort(),
+    agents: [...agents].sort()
+  };
+}
+
+const DEFAULT_JS_BUNDLE = selectEccWorkflowBundle(["common", "typescript", "react", "web"]);
+export const CURATED_ECC_COMMANDS = DEFAULT_JS_BUNDLE.commands;
+export const CURATED_ECC_SKILLS = DEFAULT_JS_BUNDLE.skills;
+export const CURATED_ECC_AGENTS = DEFAULT_JS_BUNDLE.agents;
 
 export function selectCuratedEntries(availableRelativePaths, curatedNames) {
   const curatedSet = new Set(curatedNames);
@@ -102,7 +173,6 @@ export function transformStandaloneAgentsRule(content) {
     .replaceAll("`ecc:planner`", "`planner`")
     .replaceAll('"ecc:planner"', '"planner"')
     .replace(/\*\*ecc:([a-z0-9-]+)\*\*/g, "**$1**")
-    .replace(/^\| ecc:(rust-reviewer|harmonyos-app-resolver) \|[^\n]*\n?/gm, "")
     .replace(/^\| ecc:([a-z0-9-]+) \|/gm, "| $1 |")
     .replace(/^For the full roster[^\n]*\n?/gm, "");
   return updated;
@@ -115,37 +185,26 @@ export function transformStandaloneCommand(fileName, content) {
   return content;
 }
 
-export async function collectStandaloneCommandSources(eccCache) {
+export async function collectStandaloneCommandSources(eccCache, selectedCommands = CURATED_ECC_COMMANDS) {
   const commandMap = new Map();
-  const primaryCommandsDir = path.join(eccCache, "commands");
-  if (exists(primaryCommandsDir)) {
-    const files = await inspectRegularTree(primaryCommandsDir);
-    for (const file of files) {
-      const rel = path.relative(primaryCommandsDir, file).split(path.sep).join("/");
-      commandMap.set(rel, file);
-    }
-  }
-  const repoCommandsDir = path.join(eccCache, ".claude", "commands");
-  if (exists(repoCommandsDir)) {
-    const files = await inspectRegularTree(repoCommandsDir);
-    for (const file of files) {
-      const rel = path.relative(repoCommandsDir, file).split(path.sep).join("/");
+  for (const dir of [path.join(eccCache, "commands"), path.join(eccCache, ".claude", "commands")]) {
+    if (!exists(dir)) continue;
+    for (const file of await inspectRegularTree(dir)) {
+      const rel = path.relative(dir, file).split(path.sep).join("/");
       if (!commandMap.has(rel)) commandMap.set(rel, file);
     }
   }
   const available = [...commandMap.keys()].sort();
-  const selected = selectCuratedEntries(available, CURATED_ECC_COMMANDS);
-  return selected.map((name) => ({ name, source: commandMap.get(name) }));
+  return selectCuratedEntries(available, selectedCommands).map((name) => ({ name, source: commandMap.get(name) }));
 }
 
-export async function collectStandaloneSkillSources(eccCache) {
+export async function collectStandaloneSkillSources(eccCache, selectedSkills = CURATED_ECC_SKILLS) {
   const skillsDir = path.join(eccCache, "skills");
   if (!exists(skillsDir)) return [];
   const entries = await fs.readdir(skillsDir, { withFileTypes: true });
-  const dirNames = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-  const selected = CURATED_ECC_SKILLS.filter((name) => dirNames.includes(name));
+  const dirNames = new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name));
   const sources = [];
-  for (const name of selected) {
+  for (const name of selectedSkills.filter((skill) => dirNames.has(skill))) {
     const source = path.join(skillsDir, name);
     await inspectRegularTree(source, { label: `ECC skill ${name}` });
     sources.push({ name, source });
@@ -159,10 +218,8 @@ export async function copyCommandSources(commandSources, destinationDir, operati
   for (const { name, source } of commandSources) {
     const target = path.join(destinationDir, name);
     await ensureDir(path.dirname(target));
-    const raw = await fs.readFile(source, "utf8");
-    const content = transformStandaloneCommand(name, raw);
-    if (operations.writeFile) await operations.writeFile(target, content, "utf8");
-    else await fs.writeFile(target, content, "utf8");
+    const content = transformStandaloneCommand(name, await fs.readFile(source, "utf8"));
+    await (operations.writeFile || fs.writeFile)(target, content, "utf8");
     copied.push(name);
   }
   return copied;
@@ -173,10 +230,8 @@ export async function copySkillSources(skillSources, destinationDir, operations 
   const copied = [];
   for (const { name, source } of skillSources) {
     const skillDest = path.join(destinationDir, name);
-    const files = await inspectRegularTree(source);
-    for (const file of files) {
-      const rel = path.relative(source, file);
-      const target = path.join(skillDest, rel);
+    for (const file of await inspectRegularTree(source)) {
+      const target = path.join(skillDest, path.relative(source, file));
       await ensureDir(path.dirname(target));
       await (operations.copyFile || fs.copyFile)(file, target);
     }

@@ -8,12 +8,86 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { auditProject } from "../../src/audit.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
+import { selectEccWorkflowBundle } from "../../src/ecc/ecc-workflows.mjs";
 import { applyEccRules } from "../../src/ecc/rules.mjs";
 import { provisionProject } from "../../src/setup/provision.mjs";
 
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 
-test("standalone ECC mode installs curated rules, commands, skills, agents, and non-worktree guardrails", async () => {
+function initGitCache(cacheDir) {
+  for (const args of [
+    ["init"],
+    ["add", "."],
+    ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-m", "fixture"],
+    ["remote", "add", "origin", "https://github.com/affaan-m/ECC.git"]
+  ]) {
+    assert.equal(spawnSync("git", args, { cwd: cacheDir, stdio: "ignore" }).status, 0);
+  }
+}
+
+async function seedMultiStackEccCache(eccCache) {
+  for (const pack of ["common", "typescript", "react", "web", "python", "golang", "rust"]) {
+    await fs.mkdir(path.join(eccCache, "rules", pack), { recursive: true });
+    await fs.writeFile(path.join(eccCache, "rules", pack, "coding-style.md"), `# ${pack}\n`);
+  }
+  await fs.writeFile(
+    path.join(eccCache, "rules", "common", "agents.md"),
+    [
+      "# Agent Orchestration",
+      "ECC agents come either from the `ecc@ecc` plugin (plugin-scoped names, `ecc:<name>`) or from a manual install into `~/.claude/agents/` (bare names, `<name>`).",
+      "They are invoked through the Agent tool with that `subagent_type`:",
+      'Agent(subagent_type: "ecc:planner", prompt: "...")',
+      "| ecc:planner | Implementation planning | Complex features |",
+      "| ecc:rust-reviewer | Rust code review | Rust projects |",
+      "For the full roster of 69 agents, see `/ecc:ecc-guide`."
+    ].join("\n")
+  );
+  await fs.mkdir(path.join(eccCache, "agents"), { recursive: true });
+  for (const agent of [
+    "planner.md", "code-reviewer.md", "typescript-reviewer.md", "react-reviewer.md",
+    "python-reviewer.md", "fastapi-reviewer.md", "rag-pipeline-reviewer.md",
+    "go-reviewer.md", "rust-reviewer.md"
+  ]) {
+    await fs.writeFile(path.join(eccCache, "agents", agent), `# ${agent}\n`);
+  }
+  await fs.mkdir(path.join(eccCache, "commands"), { recursive: true });
+  for (const cmd of [
+    "plan.md", "react-review.md", "python-review.md", "fastapi-review.md", "go-review.md", "rust-build.md"
+  ]) {
+    await fs.writeFile(path.join(eccCache, "commands", cmd), `# ${cmd}\n`);
+  }
+  await fs.writeFile(
+    path.join(eccCache, "commands", "prp-implement.md"),
+    "| On main, dirty working tree | **STOP** |\n| In a git worktree for this feature | Use the worktree |\n"
+  );
+  await fs.mkdir(path.join(eccCache, ".claude", "commands"), { recursive: true });
+  await fs.writeFile(path.join(eccCache, ".claude", "commands", "database-migration.md"), "# DB Migration\n");
+  await fs.mkdir(path.join(eccCache, "skills"), { recursive: true });
+  for (const skill of [
+    "orch-pipeline", "react-patterns", "python-patterns", "fastapi-patterns",
+    "pytorch-patterns", "golang-patterns", "unrelated-skill"
+  ]) {
+    await fs.mkdir(path.join(eccCache, "skills", skill), { recursive: true });
+    await fs.writeFile(path.join(eccCache, "skills", skill, "SKILL.md"), `# ${skill}\n`);
+  }
+  initGitCache(eccCache);
+}
+
+test("selectEccWorkflowBundle resolves multi-stack workflows, skills, and agents per project rules", () => {
+  const py = selectEccWorkflowBundle(["common", "python"]);
+  assert.ok(py.commands.includes("python-review.md"));
+  assert.ok(py.commands.includes("fastapi-review.md"));
+  assert.ok(!py.commands.includes("react-review.md"));
+  assert.ok(py.agents.includes("rag-pipeline-reviewer.md"));
+  assert.ok(py.skills.includes("fastapi-patterns"));
+
+  const polyglot = selectEccWorkflowBundle(["common", "python", "typescript", "react", "golang"]);
+  for (const cmd of ["python-review.md", "fastapi-review.md", "react-review.md", "go-review.md"]) {
+    assert.ok(polyglot.commands.includes(cmd), `missing ${cmd}`);
+  }
+});
+
+test("standalone ECC mode installs curated JS/React rules, commands, skills, agents, and non-worktree guardrails", async () => {
   const target = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-ecc-standalone-"));
   const originalLog = console.log;
   const originalWarn = console.warn;
@@ -21,44 +95,7 @@ test("standalone ECC mode installs curated rules, commands, skills, agents, and 
   console.warn = () => {};
   try {
     await fs.writeFile(path.join(target, "package.json"), JSON.stringify({ name: "demo", dependencies: { react: "^19.0.0" } }));
-    const eccCache = path.join(target, ".repo-pattern", "cache", "ECC");
-    for (const pack of ["common", "typescript", "react", "web"]) {
-      await fs.mkdir(path.join(eccCache, "rules", pack), { recursive: true });
-      await fs.writeFile(path.join(eccCache, "rules", pack, "coding-style.md"), `# ${pack}\n`);
-    }
-    await fs.writeFile(
-      path.join(eccCache, "rules", "common", "agents.md"),
-      [
-        "# Agent Orchestration",
-        "ECC agents come either from the `ecc@ecc` plugin (plugin-scoped names, `ecc:<name>`) or from a manual install into `~/.claude/agents/` (bare names, `<name>`).",
-        "They are invoked through the Agent tool with that `subagent_type`:",
-        'Agent(subagent_type: "ecc:planner", prompt: "...")',
-        "| ecc:planner | Implementation planning | Complex features |",
-        "| ecc:rust-reviewer | Rust code review | Rust projects |",
-        "For the full roster of 69 agents, see `/ecc:ecc-guide`."
-      ].join("\n")
-    );
-    await fs.mkdir(path.join(eccCache, "agents"), { recursive: true });
-    for (const agent of ["planner.md", "code-reviewer.md", "rust-reviewer.md"]) {
-      await fs.writeFile(path.join(eccCache, "agents", agent), `# ${agent}\n`);
-    }
-    await fs.mkdir(path.join(eccCache, "commands"), { recursive: true });
-    await fs.writeFile(path.join(eccCache, "commands", "plan.md"), "# Plan\n");
-    await fs.writeFile(
-      path.join(eccCache, "commands", "prp-implement.md"),
-      "| On main, dirty working tree | **STOP** |\n| In a git worktree for this feature | Use the worktree |\n"
-    );
-    await fs.writeFile(path.join(eccCache, "commands", "rust-build.md"), "# Rust build\n");
-    await fs.mkdir(path.join(eccCache, ".claude", "commands"), { recursive: true });
-    await fs.writeFile(path.join(eccCache, ".claude", "commands", "database-migration.md"), "# DB Migration\n");
-    await fs.mkdir(path.join(eccCache, "skills", "orch-pipeline"), { recursive: true });
-    await fs.writeFile(path.join(eccCache, "skills", "orch-pipeline", "SKILL.md"), "# Orch Pipeline\n");
-    await fs.mkdir(path.join(eccCache, "skills", "unrelated-skill"), { recursive: true });
-    await fs.writeFile(path.join(eccCache, "skills", "unrelated-skill", "SKILL.md"), "# Unrelated\n");
-
-    for (const args of [["init"], ["add", "."], ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-m", "fixture"], ["remote", "add", "origin", "https://github.com/affaan-m/ECC.git"]]) {
-      assert.equal(spawnSync("git", args, { cwd: eccCache, stdio: "ignore" }).status, 0);
-    }
+    await seedMultiStackEccCache(path.join(target, ".repo-pattern", "cache", "ECC"));
 
     await provisionProject({
       sourceRoot: repoRoot,
@@ -78,11 +115,14 @@ test("standalone ECC mode installs curated rules, commands, skills, agents, and 
 
     await fs.access(path.join(target, ".claude", "rules", "workflow.md"));
     await fs.access(path.join(target, ".claude", "commands", "plan.md"));
+    await fs.access(path.join(target, ".claude", "commands", "react-review.md"));
     await fs.access(path.join(target, ".claude", "commands", "database-migration.md"));
     await assert.rejects(() => fs.access(path.join(target, ".claude", "commands", "rust-build.md")), { code: "ENOENT" });
+    await assert.rejects(() => fs.access(path.join(target, ".claude", "commands", "python-review.md")), { code: "ENOENT" });
     await fs.access(path.join(target, ".claude", "skills", "orch-pipeline", "SKILL.md"));
     await assert.rejects(() => fs.access(path.join(target, ".claude", "skills", "unrelated-skill")), { code: "ENOENT" });
     await fs.access(path.join(target, ".claude", "agents", "planner.md"));
+    await fs.access(path.join(target, ".claude", "agents", "react-reviewer.md"));
     await assert.rejects(() => fs.access(path.join(target, ".claude", "agents", "rust-reviewer.md")), { code: "ENOENT" });
 
     const agentsRule = await fs.readFile(path.join(target, ".claude", "rules", "ecc", "common", "agents.md"), "utf8");
@@ -92,12 +132,64 @@ test("standalone ECC mode installs curated rules, commands, skills, agents, and 
     const prpImplement = await fs.readFile(path.join(target, ".claude", "commands", "prp-implement.md"), "utf8");
     assert.doesNotMatch(prpImplement, /Use the worktree/);
 
-    const audit = await auditProject(target, { silent: true });
-    assert.equal(audit.state, "ECC_NATIVE_MINIMAL");
+    assert.equal((await auditProject(target, { silent: true })).state, "ECC_NATIVE_MINIMAL");
     await doctorProject(target, { silent: true });
   } finally {
     console.log = originalLog;
     console.warn = originalWarn;
     await fs.rm(target, { recursive: true, force: true });
+  }
+});
+
+test("standalone ECC mode auto-adapts commands, skills, and agents for Python and polyglot projects", async () => {
+  const pythonTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-ecc-python-stack-"));
+  const originalLog = console.log;
+  const originalWarn = console.warn;
+  console.log = () => {};
+  console.warn = () => {};
+  try {
+    await fs.writeFile(path.join(pythonTarget, "pyproject.toml"), "[project]\nname = \"rag-api\"\n");
+    await seedMultiStackEccCache(path.join(pythonTarget, ".repo-pattern", "cache", "ECC"));
+
+    await provisionProject({
+      sourceRoot: repoRoot,
+      target: pythonTarget,
+      setupPipeline: "ecc",
+      eccMode: "standalone",
+      mcpServers: ["context7"]
+    });
+
+    await fs.access(path.join(pythonTarget, ".claude", "commands", "python-review.md"));
+    await fs.access(path.join(pythonTarget, ".claude", "commands", "fastapi-review.md"));
+    await assert.rejects(() => fs.access(path.join(pythonTarget, ".claude", "commands", "react-review.md")), { code: "ENOENT" });
+    await fs.access(path.join(pythonTarget, ".claude", "skills", "python-patterns", "SKILL.md"));
+    await fs.access(path.join(pythonTarget, ".claude", "skills", "fastapi-patterns", "SKILL.md"));
+    await fs.access(path.join(pythonTarget, ".claude", "skills", "pytorch-patterns", "SKILL.md"));
+    await assert.rejects(() => fs.access(path.join(pythonTarget, ".claude", "skills", "golang-patterns")), { code: "ENOENT" });
+    await fs.access(path.join(pythonTarget, ".claude", "agents", "python-reviewer.md"));
+    await fs.access(path.join(pythonTarget, ".claude", "agents", "fastapi-reviewer.md"));
+    await fs.access(path.join(pythonTarget, ".claude", "agents", "rag-pipeline-reviewer.md"));
+    await assert.rejects(() => fs.access(path.join(pythonTarget, ".claude", "agents", "go-reviewer.md")), { code: "ENOENT" });
+
+    assert.equal((await auditProject(pythonTarget, { silent: true })).state, "ECC_NATIVE_MINIMAL");
+    await doctorProject(pythonTarget, { silent: true });
+
+    // Re-sync manually adding golang alongside python
+    await seedMultiStackEccCache(path.join(pythonTarget, ".repo-pattern", "cache", "ECC"));
+    await applyEccRules({
+      target: pythonTarget,
+      ruleMode: "manual",
+      rules: ["common", "python", "golang"],
+      eccMode: "standalone",
+      sourceRoot: repoRoot
+    });
+    await fs.access(path.join(pythonTarget, ".claude", "commands", "go-review.md"));
+    await fs.access(path.join(pythonTarget, ".claude", "skills", "golang-patterns", "SKILL.md"));
+    await fs.access(path.join(pythonTarget, ".claude", "agents", "go-reviewer.md"));
+    await doctorProject(pythonTarget, { silent: true });
+  } finally {
+    console.log = originalLog;
+    console.warn = originalWarn;
+    await fs.rm(pythonTarget, { recursive: true, force: true });
   }
 });

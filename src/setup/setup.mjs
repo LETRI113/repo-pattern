@@ -123,19 +123,23 @@ export function interactiveSetupPipeline(previousOptions) {
   return previousOptions?.setupPipeline || "none";
 }
 
-function defaultRuleConfig(setupPipeline, applyRules, detection) {
+function defaultRuleConfig(setupPipeline, applyRules, detection, manualRules = []) {
   const shouldApplyRules = usesEcc(setupPipeline) || applyRules;
+  if (!shouldApplyRules) return { applyRules: false, ruleMode: "auto", rules: [] };
+  if (manualRules.length > 0) {
+    return { applyRules: true, ruleMode: "manual", rules: ["common", ...manualRules.filter((r) => r !== "common")] };
+  }
   return {
-    applyRules: shouldApplyRules,
+    applyRules: true,
     ruleMode: "auto",
-    rules: shouldApplyRules ? selectEccRuleDefaults(detection) : []
+    rules: selectEccRuleDefaults(detection)
   };
 }
 
 const defaultOutput = { summary: printSummary, audit: printAudit, doctor: printDoctor, style, warn: (...args) => console.warn(...args), log: (...args) => console.log(...args) };
 const defaultProgressAdapter = { create: createSetupProgress };
 
-export async function setupProject({ sourceRoot, target, mcpServers = [], setupPipeline = "ecc", eccMode = "plugin", allAgents = false, planTuneHooks = false, dryRun = false, force = false, migrate = false, yes = false, applyRules = false, optionalSkills = [], output = defaultOutput, progressAdapter = defaultProgressAdapter, checkClaude = checkClaudeCode, interactionRunner = runSetupInteraction, provision = provisionProject }) {
+export async function setupProject({ sourceRoot, target, mcpServers = [], setupPipeline = "ecc", eccMode = "plugin", allAgents = false, rules = [], planTuneHooks = false, dryRun = false, force = false, migrate = false, yes = false, applyRules = false, optionalSkills = [], output = defaultOutput, progressAdapter = defaultProgressAdapter, checkClaude = checkClaudeCode, interactionRunner = runSetupInteraction, provision = provisionProject }) {
   if (!SETUP_PIPELINES.includes(setupPipeline)) throw new Error(`Unknown setup pipeline: ${setupPipeline}. Available: ${SETUP_PIPELINES.join(", ")}`);
   if (planTuneHooks && !["gstack", "both"].includes(setupPipeline)) throw new Error("--with-plan-tune-hooks requires --setup-pipeline gstack or both.");
   if (!isInteractive()) {
@@ -143,7 +147,7 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
     output.warn?.("WARN: --yes disables bypass permissions without editing user settings. Existing project bypass settings are removed during setup; use interactive setup to review them.");
     await previousSetupOptions(target);
     const detection = await detectProject(target);
-    const ruleConfig = defaultRuleConfig(setupPipeline, applyRules, detection);
+    const ruleConfig = defaultRuleConfig(setupPipeline, applyRules, detection, rules);
 
     await provision({
       sourceRoot,
@@ -208,8 +212,8 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
     planTuneHooks: usesGstack(interactiveSetupPipeline(previousOptions)),
     applyRules: previousOptions?.applyRules || applyRules || usesEcc(interactiveSetupPipeline(previousOptions)),
     mcpServers: previousOptions?.mcpServers || (mcpServers.length > 0 ? mcpServers : defaultMcpServers),
-    ruleMode: previousOptions?.ruleMode || "auto",
-    rules: previousOptions?.rules || autoRules,
+    ruleMode: previousOptions?.ruleMode || (rules.length > 0 ? "manual" : "auto"),
+    rules: previousOptions?.rules || (rules.length > 0 ? [...new Set(["common", ...rules])] : autoRules),
     optionalSkills: previousOptions?.optionalSkills || optionalSkills,
     mcpValues: persistedMcpValues(generatedMcpValues),
     localSettingsEnv: previousOptions && !needsLocalSettingsPrompt(retryLocalSettingsEnv) ? retryLocalSettingsEnv : promptInitialValues,

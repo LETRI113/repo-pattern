@@ -33,8 +33,9 @@ Options:
                                   gstack: project-local at .claude/skills/gstack
                                   both: project-scoped ECC + project-local gstack
                                   none: base project metadata only
-  --ecc-mode <standalone|plugin>  ECC mode. Default: standalone (curated rules, commands, skills, agents; no ecc@ecc plugin bloat)
-  --all-agents                    Sync all upstream ECC agents instead of the curated JS/TS/React/Node roster
+  --ecc-mode <standalone|plugin>  ECC mode. Default: standalone (stack-matched rules, commands, skills, agents; no ecc@ecc plugin bloat)
+  --rules <a,b>                   Manually select ECC rule packs (also selects matching commands, skills, agents)
+  --all-agents                    Sync all upstream ECC agents instead of stack-matched roster
   --with-plan-tune-hooks          Add gstack PreToolUse/PostToolUse hooks to .claude/settings.json
                                   Requires --setup-pipeline gstack or both. Default: not installed
 
