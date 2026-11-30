@@ -193,3 +193,79 @@ test("standalone ECC mode auto-adapts commands, skills, and agents for Python an
     await fs.rm(pythonTarget, { recursive: true, force: true });
   }
 });
+
+test("standalone ECC mode cleans stale stack skills, rolls back on lock write failure, and clears cleanly on downgrade", async () => {
+  const target = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-ecc-tx-"));
+  const originalLog = console.log;
+  const originalWarn = console.warn;
+  console.log = () => {};
+  console.warn = () => {};
+  try {
+    await seedMultiStackEccCache(path.join(target, ".repo-pattern", "cache", "ECC"));
+    await provisionProject({
+      sourceRoot: repoRoot,
+      target,
+      setupPipeline: "ecc",
+      eccMode: "standalone",
+      ruleMode: "manual",
+      rules: ["common", "python"],
+      mcpServers: ["context7"]
+    });
+    // Seed an unrelated non-ECC skill directory to confirm standalone sync/rollback never deletes it
+    await fs.mkdir(path.join(target, ".claude", "skills", "custom-keep"), { recursive: true });
+    await fs.writeFile(path.join(target, ".claude", "skills", "custom-keep", "SKILL.md"), "keep me\n");
+
+    // 1. Injected lock write failure when switching to golang must roll back skills, rules, commands, and agents
+    await seedMultiStackEccCache(path.join(target, ".repo-pattern", "cache", "ECC"));
+    await assert.rejects(
+      () => applyEccRules({
+        target,
+        ruleMode: "manual",
+        rules: ["common", "golang"],
+        eccMode: "standalone",
+        sourceRoot: repoRoot,
+        operations: {
+          writeLock: async () => {
+            throw new Error("Simulated lock write failure");
+          }
+        }
+      }),
+      /Simulated lock write failure/
+    );
+    await fs.access(path.join(target, ".claude", "skills", "python-patterns", "SKILL.md"));
+    await assert.rejects(() => fs.access(path.join(target, ".claude", "skills", "golang-patterns")), { code: "ENOENT" });
+    await fs.access(path.join(target, ".claude", "skills", "custom-keep", "SKILL.md"));
+    await fs.access(path.join(target, ".claude", "commands", "python-review.md"));
+    await assert.rejects(() => fs.access(path.join(target, ".claude", "commands", "go-review.md")), { code: "ENOENT" });
+
+    // 2. Successful switch from python to golang removes stale python-patterns skill cleanly
+    await fs.rm(path.join(target, ".claude", "skills", "custom-keep"), { recursive: true, force: true });
+    await applyEccRules({
+      target,
+      ruleMode: "manual",
+      rules: ["common", "golang"],
+      eccMode: "standalone",
+      sourceRoot: repoRoot
+    });
+    await fs.access(path.join(target, ".claude", "skills", "golang-patterns", "SKILL.md"));
+    await assert.rejects(() => fs.access(path.join(target, ".claude", "skills", "python-patterns")), { code: "ENOENT" });
+    await doctorProject(target, { silent: true });
+
+    // 3. Downgrading pipeline from standalone ecc to none clears commands, workflow.md, and ECC skills cleanly
+    await provisionProject({
+      sourceRoot: repoRoot,
+      target,
+      setupPipeline: "none",
+      mcpServers: ["context7"]
+    });
+    await assert.rejects(() => fs.access(path.join(target, ".claude", "commands")), { code: "ENOENT" });
+    await assert.rejects(() => fs.access(path.join(target, ".claude", "rules", "workflow.md")), { code: "ENOENT" });
+    await assert.rejects(() => fs.access(path.join(target, ".claude", "skills", "golang-patterns")), { code: "ENOENT" });
+    assert.equal((await auditProject(target, { silent: true })).state, "NO_PIPELINE_MINIMAL");
+    await doctorProject(target, { silent: true });
+  } finally {
+    console.log = originalLog;
+    console.warn = originalWarn;
+    await fs.rm(target, { recursive: true, force: true });
+  }
+});

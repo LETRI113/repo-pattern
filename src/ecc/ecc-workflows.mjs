@@ -239,3 +239,46 @@ export async function copySkillSources(skillSources, destinationDir, operations 
   }
   return copied;
 }
+
+export async function assertSafeSkillDestinations(skillsDestination, skillNames) {
+  for (const name of skillNames) {
+    const dest = path.join(skillsDestination, name);
+    try {
+      const stat = await fs.lstat(dest);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error(`.claude/skills/${name} must be a regular directory.`);
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+}
+
+export async function promoteManagedSkills({ skillsDestination, skillsStage, skillsBackup, previousSkills = [], newSkills = [], rename = fs.rename }) {
+  await ensureDir(skillsDestination);
+  const managedNames = [...new Set([...previousSkills, ...newSkills])];
+  const movedSkills = [];
+  const promotedSkills = [];
+  for (const name of managedNames) {
+    const dest = path.join(skillsDestination, name);
+    if (exists(dest)) {
+      await rename(dest, path.join(skillsBackup, name));
+      movedSkills.push(name);
+    }
+  }
+  for (const name of newSkills) {
+    await rename(path.join(skillsStage, name), path.join(skillsDestination, name));
+    promotedSkills.push(name);
+  }
+  return { movedSkills, promotedSkills };
+}
+
+export async function rollbackManagedSkills({ skillsDestination, skillsBackup, movedSkills = [], promotedSkills = [] }) {
+  for (const name of promotedSkills) {
+    await fs.rm(path.join(skillsDestination, name), { recursive: true, force: true });
+  }
+  for (const name of movedSkills) {
+    const backup = path.join(skillsBackup, name);
+    if (exists(backup)) await fs.rename(backup, path.join(skillsDestination, name));
+  }
+}
