@@ -1,7 +1,7 @@
 {
   "shadcn-studio": {
     "command": "npx",
-    "args": ["-y", "shadcn-studio-mcp"],
+    "args": ["-y", "shadcn-studio-mcp@1.1.0"],
     "description": "shadcn/ui Studio component design and generation"
   }
 }

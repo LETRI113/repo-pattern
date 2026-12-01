@@ -1,3 +1,4 @@
+import { applyFixtureRules as applyEccRules } from "../fixtures/ecc-runtime.mjs";
 import "../fixtures/offline-guard.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -18,7 +19,7 @@ import { printSummary, renderLogo, style } from "../../src/ui/prompt.mjs";
 import { setupProject, setupRetryOptions } from "../../src/setup/setup.mjs";
 import { needsLocalSettingsPrompt } from "../../src/ui/setup-interaction.mjs";
 import { ensureEccCache } from "../../src/ecc/ecc-source.mjs";
-import { applyEccRules, buildAgentManifest, clearEccRules, formatEccCloneError, hasGitUpstream, validateAgentManifest } from "../../src/ecc/rules.mjs";
+import { buildAgentManifest, clearEccRules, formatEccCloneError, hasGitUpstream, validateAgentManifest } from "../../src/ecc/rules.mjs";
 import { applyOptionalSkills, applyPluginSkillSettings, expectedOptionalSkillDirs, invalidOptionalSkills, normalizeOptionalSkills, OPTIONAL_SKILLS } from "../../src/skills.mjs";
 import { test } from "node:test";
 const cliDir = path.dirname(fileURLToPath(import.meta.url));
@@ -39,38 +40,13 @@ const existingCacheTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-patter
 try {
   const cache = path.join(existingCacheTarget, ".repo-pattern", "cache", "ECC");
   await fs.mkdir(path.join(cache, "rules"), { recursive: true });
-  const skipped = [];
-  const resolved = await ensureEccCache(existingCacheTarget, {
-    progress: { skipOperation: (id) => skipped.push(id) }
-  });
-  assert.equal(resolved, cache);
-  assert.deepEqual(skipped, ["ecc-cache"]);
-
-  const staleCacheTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-stale-ecc-cache-"));
+  await assert.rejects(() => ensureEccCache(existingCacheTarget), /not a Git repository/);
+  const wrongPin = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-ecc-wrong-pin-"));
   try {
-    const staleCache = await writeEccGitFixture(staleCacheTarget);
-    const branch = spawnSync("git", ["branch", "--show-current"], { cwd: staleCache, encoding: "utf8" }).stdout.trim();
-    spawnSync("git", ["config", `branch.${branch}.remote`, "origin"], { cwd: staleCache, stdio: "ignore" });
-    spawnSync("git", ["config", `branch.${branch}.merge`, "refs/heads/main"], { cwd: staleCache, stdio: "ignore" });
-    spawnSync("git", ["config", "remote.origin.url", "file:///nonexistent/repo-pattern-ecc-upstream"], { cwd: staleCache, stdio: "ignore" });
-    spawnSync("git", ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { cwd: staleCache, stdio: "ignore" });
-    spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: staleCache, stdio: "ignore" });
-    spawnSync("git", ["config", "branch.main.remote", "origin"], { cwd: staleCache, stdio: "ignore" });
-    spawnSync("git", ["config", "branch.main.merge", "refs/heads/main"], { cwd: staleCache, stdio: "ignore" });
-    spawnSync("git", ["branch", "-M", "main"], { cwd: staleCache, stdio: "ignore" });
-    assert.equal(spawnSync("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { cwd: staleCache, encoding: "utf8" }).status, 0);
-    const operation = { complete: ({ detail }) => { operation.detail = detail; } };
-    const staleResult = await ensureEccCache(staleCacheTarget, {
-      silent: true,
-      progress: { beginOperation: () => operation }
-    });
-    assert.deepEqual(staleResult, {
-      cache: staleCache,
-      warning: "ECC cache update failed; using existing cache."
-    });
-    assert.equal(operation.detail, "using existing cache");
+    await writeEccGitFixture(wrongPin);
+    await assert.rejects(() => ensureEccCache(wrongPin, { offline: true }), /differs from pinned revision/);
   } finally {
-    await fs.rm(staleCacheTarget, { recursive: true, force: true });
+    await fs.rm(wrongPin, { recursive: true, force: true });
   }
 } finally {
   await fs.rm(existingCacheTarget, { recursive: true, force: true });
@@ -183,9 +159,8 @@ for (const failure of ["rule staging", "agent staging", "rule promotion", "agent
         if (source.includes(".ecc-stage-")) throw new Error("injected rule promotion failure");
         await fs.rename(source, destination);
       } } : {}),
-      ...(failure === "agent promotion" ? { rename: async (source, destination) => {
-        if (source.includes(".agents-stage-")) throw new Error("injected agent promotion failure");
-        await fs.rename(source, destination);
+      ...(failure === "agent promotion" ? { link: async () => {
+        throw new Error("injected agent promotion failure");
       } } : {}),
       ...(failure === "UV guidance" ? { writeClaudeMd: async () => { throw new Error("injected UV guidance failure"); } } : {}),
       ...(failure === "config write" ? { writeConfig: async () => { throw new Error("injected config write failure"); } } : {})
@@ -219,8 +194,7 @@ try {
   );
   const claudeEntries = await fs.readdir(path.join(metadataSnapshotFailureTarget, ".claude"));
   assert(!claudeEntries.some((entry) => entry.startsWith(".agents-stage-")));
-  const rulesEntries = await fs.readdir(path.join(metadataSnapshotFailureTarget, ".claude", "rules"));
-  assert(!rulesEntries.some((entry) => entry.startsWith(".ecc-stage-")));
+  await assert.rejects(fs.access(path.join(metadataSnapshotFailureTarget, ".claude", "rules")), { code: "ENOENT" });
 } finally {
   console.log = originalDoctorLog;
   await fs.rm(metadataSnapshotFailureTarget, { recursive: true, force: true });
@@ -315,10 +289,10 @@ await assertInvalidEccSourcePreservesLiveState("empty-agents", async (cache) => 
 }, /ECC agents source is empty/);
 await assertInvalidEccSourcePreservesLiveState("dirty-agents", async (cache) => {
   await fs.writeFile(path.join(cache, "agents", "new-agent.md"), "tampered", "utf8");
-}, /ECC cache rules and agents must match Git HEAD/);
+}, /pinned Git tree/);
 await assertInvalidEccSourcePreservesLiveState("untracked-rules", async (cache) => {
   await fs.writeFile(path.join(cache, "rules", "common", "untracked.md"), "tampered", "utf8");
-}, /ECC cache rules and agents must match Git HEAD/);
+}, /pinned Git tree/);
 await assertInvalidEccSourcePreservesLiveState("rule-symlink", async (cache) => {
   await fs.rm(path.join(cache, "rules", "common", "rule.md"));
   await fs.symlink("../../agents/new-agent.md", path.join(cache, "rules", "common", "rule.md"));

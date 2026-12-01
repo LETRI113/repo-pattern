@@ -93,3 +93,4 @@ coverage.out
 CLAUDE.md
 .gstack/
 bin/
+/coverage/

@@ -1,3 +1,4 @@
+import { provisionFixture as provisionProject } from "../fixtures/ecc-runtime.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -10,7 +11,7 @@ import { cleanupProject } from "../../src/cleanup.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
 import { ECC_PLUGIN, applyEccPluginSettings, setupEcc } from "../../src/ecc/ecc.mjs";
 import { applyMcpValues, generateMcp, mcpSecretPrompt, persistedMcpValues, readGeneratedMcpValues, validateRelativeMcpPath } from "../../src/mcp.mjs";
-import { provisionProject, setupPipelineScope } from "../../src/setup/provision.mjs";
+import { setupPipelineScope } from "../../src/setup/provision.mjs";
 import { applyAttributionSetting, applyLocalSettings, applyPermissionSettings, reconcileLocalPluginSettings, updateClaudePermissions } from "../../src/setup/settings.mjs";
 import { backupPaths, copyRecursiveWithProgress, scanCopyTree, writePrivateJson } from "../../src/shared/fs-utils.mjs";
 import { printSummary, renderLogo, style } from "../../src/ui/prompt.mjs";
@@ -181,7 +182,8 @@ try {
   assert.equal("disableBypassPermissionsMode" in settings.permissions, false);
   assert.equal("CONTEXT7_API_KEY" in localSettings.env, false);
   assert.equal("TAVILY_API_KEY" in localSettings.env, false);
-  assert.match(mcpConfigText, /test-value/);
+  assert.doesNotMatch(mcpConfigText, /test-value/);
+  assert.equal(JSON.parse(mcpConfigText).mcpServers.context7.env.CONTEXT7_API_KEY, "${CONTEXT7_API_KEY}");
   assert.equal(mcpConfigText.includes(secretSentinel), false);
   assert.equal(setupLockText.includes("test-value"), false);
   assert.equal(setupLockText.includes(secretSentinel), false);
@@ -192,57 +194,11 @@ try {
   assert.equal(repoConfig.mcp.generated, true);
   assert.equal(await fs.readFile(path.join(provisionTemplateTarget, ".claude", "CLAUDE.md"), "utf8"), await fs.readFile(path.join(repoRoot, ".claude.example", "CLAUDE.md"), "utf8"));
   const provisionGitignore = (await fs.readFile(path.join(provisionTemplateTarget, ".gitignore"), "utf8")).split(/\r?\n/);
-  for (const line of [
-    "# OS",
-    ".DS_Store",
-    "Thumbs.db",
-    "Desktop.ini",
-    "# Environment variables and secrets",
-    ".env",
-    ".env.*",
-    "!.env.example",
-    "!.env.*.example",
-    "# Coding agents: generated or project-local configuration",
-    ".claude/",
-    ".mcp.json",
-    "CLAUDE.md",
-    "AGENTS.md",
-    ".playwright-mcp/",
-    ".repo-pattern-runtime/",
-    ".gstack/",
-    ".impeccable/",
-    "# Local databases",
-    "*.sqlite",
-    "*.sqlite3",
-    "*.db",
-    "# Node.js",
-    "node_modules/",
-    "dist/",
-    "build/",
-    ".next/",
-    ".nuxt/",
-    ".vite/",
-    ".turbo/",
-    "*.tsbuildinfo",
-    "# Python",
-    "__pycache__/",
-    "*.py[cod]",
-    ".pytest_cache/",
-    ".mypy_cache/",
-    ".ruff_cache/",
-    ".venv/",
-    "venv/",
-    "# Java / JVM",
-    ".gradle/",
-    "target/",
-    "*.class",
-    "# Go",
-    "bin/",
-    "*.test",
-    "coverage.out",
-    "# Rust"
-  ]) {
-    assert(provisionGitignore.includes(line));
+  for (const generated of [".claude/", ".mcp.json", ".repo-pattern-runtime/"]) {
+    assert.equal(provisionGitignore.filter(line => line === generated).length, 1, generated);
+  }
+  for (const userPath of ["AGENTS.md", "CLAUDE.md", "bin/", "dist/", ".env", ".gitignore"]) {
+    assert.equal(provisionGitignore.includes(userPath), false, userPath);
   }
   const repoPatternGitignore = (await fs.readFile(path.join(provisionTemplateTarget, ".repo-pattern", ".gitignore"), "utf8")).trim();
   assert.equal(repoPatternGitignore, "*");

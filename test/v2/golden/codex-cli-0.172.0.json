@@ -1,0 +1,4 @@
+{
+  "AGENTS.md": "<!-- repo-pattern:begin -->\nFollow the repository's documented build and test instructions.\n<!-- repo-pattern:end -->\n",
+  ".codex/config.toml": "# repo-pattern:begin\napproval_policy = \"on-request\"\nsandbox_mode = \"workspace-write\"\n# repo-pattern:end\n"
+}

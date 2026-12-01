@@ -1,6 +1,6 @@
 {
   "name": "@letri113/repo-pattern",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "Personal ECC-standalone Claude Code project setup and migrator (customized from @negikirin/repo-pattern)",
   "type": "module",
   "bin": {
@@ -10,25 +10,34 @@
     "audit": "node bin/repo-pattern.mjs audit --target .",
     "doctor": "node bin/repo-pattern.mjs doctor --target .",
     "mcp:core": "node bin/repo-pattern.mjs mcp --target . --mcp context7 --mcp tavily --mcp gitnexus",
-    "test": "node --test --test-concurrency=1 test/*/*.test.mjs",
+    "test": "npm run test:v1 && npm run test:v2",
     "test:coverage": "node scripts/test-coverage.mjs",
     "check:module-limits": "node scripts/check-module-limits.mjs",
     "measure:test-duration": "node scripts/measure-test-duration.mjs",
     "pack:dry": "npm pack --dry-run",
     "prepublishOnly": "npm test && npm run pack:dry",
     "check:diff-coverage": "node scripts/test-coverage.mjs",
-    "eval:select": "node scripts/select-evals.mjs"
+    "eval:select": "node scripts/select-evals.mjs",
+    "build": "tsc --noEmit && tsup",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "schemas": "node --import tsx scripts/generate-schemas.mjs",
+    "test:v2": "node --import tsx --test packages/core/transaction/transaction.test.ts test/v2/*.test.*",
+    "test:v1": "node scripts/test-v1.mjs",
+    "test:windows": "node scripts/test-windows.mjs",
+    "test:core-coverage": "c8 --all --src packages/core --include=\"packages/core/**/*.ts\" --exclude=\"**/*.test.ts\" --reporter=text --check-coverage --lines=80 --functions=80 npm run test:v2",
+    "release:status": "changeset status"
   },
   "license": "MIT",
   "author": "Le Tri (customized from NegiKirin)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LETRI113/repo-pattern.git"
+    "url": "git+https://github.com/huynhkhandev-cloud/kwork-pattern.git"
   },
   "bugs": {
-    "url": "https://github.com/LETRI113/repo-pattern/issues"
+    "url": "https://github.com/huynhkhandev-cloud/kwork-pattern/issues"
   },
-  "homepage": "https://github.com/LETRI113/repo-pattern#readme",
+  "homepage": "https://github.com/huynhkhandev-cloud/kwork-pattern#readme",
   "keywords": [
     "repo-pattern",
     "claude-code",
@@ -66,19 +75,40 @@
     ".repo-pattern.example.json",
     "README.md",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "dist/v2.mjs",
+    "schemas/",
+    "docs/hosts/",
+    "docs/packs/",
+    "docs/migration/"
   ],
   "publishConfig": {
     "access": "public"
   },
   "dependencies": {
-    "ink": "^6.2.0",
-    "ink-big-text": "^2.0.0",
-    "ink-spinner": "^5.0.0",
-    "react": "^19.2.0"
+    "ink": "6.2.0",
+    "ink-big-text": "2.0.0",
+    "ink-spinner": "5.0.0",
+    "react": "19.2.0",
+    "smol-toml": "1.9.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@changesets/cli": "2.31.1",
+    "@types/node": "22.20.7",
     "c8": "^12.0.0",
-    "ink-testing-library": "^4.0.0"
+    "ink-testing-library": "^4.0.0",
+    "tsup": "8.5.1",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "tsup": {
+      "esbuild": "0.28.2"
+    },
+    "test-exclude": {
+      "glob": "15.0.0",
+      "minimatch": "11.0.9"
+    }
   }
 }

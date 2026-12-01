@@ -1,9 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { backupPaths, ensureDir, readJson, removePath, writePrivateJson } from "./shared/fs-utils.mjs";
+import { assertCommandInventory } from "./ecc/ecc-workflow-ownership.mjs";
+import { readRepoConfig, readRepoLock, backupPaths, ensureDir, readJson, removePath, writePrivateJson } from "./shared/fs-utils.mjs";
 import { gstackCheckoutPath, isValidGstackCheckout } from "./gstack/gstack.mjs";
 
-export async function cleanupProject({ sourceRoot, target, dryRun = false, preserveGstack = false, progress = null, silent = false }) {
+export async function cleanupProject({ sourceRoot, target, dryRun = false, preserveGstack = false, beforeRemove, progress = null, silent = false }) {
   if (!silent) {
     progress?.flush?.();
     console.log(`Cleaning target: ${target}`);
@@ -18,6 +19,10 @@ export async function cleanupProject({ sourceRoot, target, dryRun = false, prese
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
+  }
+  const lock = await readRepoLock(target, {});
+  if (lock.ecc?.workflowsSyncedBy || await readRepoConfig(target)) {
+    await assertCommandInventory(path.join(claudeDir, "commands"), lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache" ? lock.ecc.appliedCommands ?? [] : []);
   }
   const gstackCheckout = gstackCheckoutPath(target);
   const skillsRoot = path.dirname(gstackCheckout);
@@ -43,7 +48,12 @@ export async function cleanupProject({ sourceRoot, target, dryRun = false, prese
   ];
 
   for (const rel of removeList) {
-    await removePath(path.join(target, rel), { dryRun, silent });
+    const file = path.join(target, rel);
+    const record = await beforeRemove?.(file, null);
+    // Recursive removal can fail after deleting some children. The outer
+    // journal compares each child with its preimage when setup rolls back.
+    record?.();
+    await removePath(file, { dryRun, silent });
   }
   const settings = await readJson(path.join(sourceRoot, ".claude.example", "settings.example.json"), {});
   await ensureDir(path.join(target, ".claude"), { dryRun, silent });

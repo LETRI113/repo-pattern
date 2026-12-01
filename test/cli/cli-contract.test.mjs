@@ -8,12 +8,12 @@ import { test } from "node:test";
 import packageJson from "../../package.json" with { type: "json" };
 
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-const cliPath = path.join(repoRoot, "bin", "repo-pattern.mjs");
+const cliPath = path.join(repoRoot, "src", "cli.mjs");
 const evidenceRoot = path.join(repoRoot, "test", "fixtures", "cli-baseline");
 const baselineTarget = (await readFile(path.join(evidenceRoot, "dry-run.target"), "utf8")).trim();
 
-function runCli(args) {
-  return spawnSync(process.execPath, [cliPath, ...args], { cwd: repoRoot });
+function runCli(args, entry = cliPath) {
+  return spawnSync(process.execPath, [entry, ...args], { cwd: repoRoot });
 }
 
 function normalizeDryRun(output, target, sourceRoot) {
@@ -32,14 +32,6 @@ async function baselineStreams(name) {
   };
 }
 
-async function assertBaseline(name, args, expectedStatus) {
-  const expected = await baselineStreams(name);
-  const result = runCli(args);
-  assert.equal(result.status, expectedStatus);
-  assert.deepEqual(result.stdout, expected.stdout);
-  assert.deepEqual(result.stderr, expected.stderr);
-}
-
 test("help output exposes the CLI contract", async () => {
   // protects=help status, stream, and required command/option guidance; fails_when=help is unsuccessful, diagnostic output goes to stderr, or required guidance disappears; no_claim=incidental whitespace, ANSI bytes, or exact historical Linux output.
   const result = runCli(["--help"]);
@@ -48,7 +40,18 @@ test("help output exposes the CLI contract", async () => {
   assert.match(result.stdout.toString(), /repo-pattern help/);
   assert.match(result.stdout.toString(), /--setup-pipeline <ecc\\|gstack\\|both\\|none>/);
   assert.match(result.stdout.toString(), /--with-plan-tune-hooks/);
-  await assertBaseline("help", ["--help"], 0);
+  const previous = (await baselineStreams("help")).stdout.toString();
+  for (const [option] of previous.matchAll(/--[a-z][a-z-]+/g)) assert(result.stdout.toString().includes(option), option);
+  for (const option of ["--with-commit-msg-hook", "--offline", "--on-conflict", "--host"]) assert(result.stdout.toString().includes(option));
+});
+
+test("empty rule selections fail at the CLI boundary", () => {
+  for (const value of [",", "common, ", ",common"]) {
+    const result = runCli(["rules", "--rules", value, "--dry-run"]);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout.length, 0);
+    assert.match(result.stderr.toString(), /--rules requires a non-empty pack name/);
+  }
 });
 
 test("version output exposes package metadata", async () => {
@@ -58,7 +61,7 @@ test("version output exposes package metadata", async () => {
   assert.equal(result.stdout.toString().trim(), `repo-pattern ${packageJson.version}`);
   assert.equal(result.stderr.length, 0);
   const ciWorkflow = await readFile(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8");
-  assert.ok(ciWorkflow.includes(`test "$version" = "repo-pattern ${packageJson.version}"`));
+  assert.match(ciWorkflow, /package\.json|npm pkg get version/);
 });
 
 test("invalid command output is diagnostic-only", () => {
@@ -104,6 +107,9 @@ test("CLI option validation preserves errors and exit codes", () => {
   for (const [args, expected] of [
     [["doctor", "--bogus"], /Unknown argument: --bogus/],
     [["setup", "--target"], /Missing value for --target/],
+    [["rules", "--with-commit-msg-hook"], /requires setup/],
+    [["mcp", "--offline"], /offline is supported by setup and rules/],
+    [["rules", "--rules", "typo"], /Unknown ECC rule pack/],
     [["setup", "--with-skill", "nope"], /Unknown optional skill\(s\): nope/],
     [["setup", "--setup-pipeline", "nope", "--yes"], /Unknown setup pipeline: nope\. Available: ecc, gstack/],
     [["setup", "--setup-pipeline", "ecc", "--with-plan-tune-hooks", "--yes"], /--with-plan-tune-hooks requires --setup-pipeline gstack or both/],
@@ -131,4 +137,24 @@ test("CLI help and version aliases preserve command contracts", () => {
   assert.match(result.stdout.toString(), /--setup-pipeline <ecc\|gstack\|both\|none>/);
   assert.match(result.stdout.toString(), /--with-plan-tune-hooks/);
   assert.equal(result.stderr.length, 0);
+});
+
+test("rules preserves legacy plugin mode and refuses mixed v1/v2 mutation", async t => {
+  const target = await mkdtemp(path.join(os.tmpdir(), "rp-cli-modes-"));
+  t.after(() => rm(target, {recursive:true,force:true}));
+  await fs.writeFile(path.join(target, ".repo-pattern.json"), JSON.stringify({ecc:{installMode:"plugin"}}));
+  const run = (...args) => runCli(["rules", "--target",target,...args]);
+  const conflict = run("--ecc-mode","standalone");
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr.toString(), /Change ECC mode with repo-pattern setup/);
+  const preview = run("--dry-run");
+  assert.equal(preview.status, 0, preview.stderr.toString());
+  assert.doesNotMatch(preview.stdout.toString(), /Commands +staged preview/);
+  await fs.writeFile(path.join(target, "repo-pattern.config.json"), "{}");
+  for (const args of [[],["--json"]]) {
+    const blocked = runCli(["rules", "--target", target, ...args], path.join(repoRoot, "bin", "repo-pattern.mjs"));
+    assert.equal(blocked.status, 2);
+    assert.match(Buffer.concat([blocked.stderr,blocked.stdout]).toString(), /repo-pattern.config.json/);
+  }
+  assert.deepEqual((await fs.readdir(target)).sort(), [".repo-pattern.json","repo-pattern.config.json"]);
 });

@@ -45,7 +45,7 @@ try {
   // Redirect the upstream URL and pinned revision; delegate all other Git operations unchanged.
   await fs.writeFile(path.join(tools, "git"), `#!/usr/bin/env node\nimport {spawnSync} from 'node:child_process';const raw=process.argv.slice(2);if(raw[0]==='-C'&&raw[2]==='rev-parse'&&raw[3]==='HEAD'){process.stdout.write('237371474bda407ccd2344f696b9508c55006c2d\\n');process.exit(0);}const args=raw.map(a=>a==='https://github.com/garrytan/gstack.git'?process.env.FIXTURE_UPSTREAM:a==='237371474bda407ccd2344f696b9508c55006c2d'?process.env.FIXTURE_COMMIT:a);const r=spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'});process.exit(r.status??1);\n`, { mode: 0o755 });
   const env = { ...process.env, HOME: home, PATH: `${tools}${path.delimiter}${process.env.PATH}`, FIXTURE_UPSTREAM: upstream, FIXTURE_COMMIT: fixtureCommit, GSTACK_SKIP_PLAYWRIGHT: "1" };
-  const cli = (...args) => spawnSync(process.execPath, [path.resolve("bin/repo-pattern.mjs"), ...args, "--target", target], { env, encoding: "utf8", timeout: 120000 });
+  const cli = (...args) => spawnSync(process.execPath, [path.resolve("src/cli.mjs"), ...args, "--target", target], { env, encoding: "utf8", timeout: 120000 });
   const setup = cli("setup", "--setup-pipeline", "gstack", "--mcp", "context7", "--yes");
   assert.equal(setup.status, 0, setup.stdout + setup.stderr);
   assert.deepEqual(await fs.readdir(home), []);
@@ -147,14 +147,14 @@ try {
   const originalSkip = process.env.GSTACK_SKIP_PLAYWRIGHT;
   process.env.GSTACK_SKIP_PLAYWRIGHT = "1";
   try {
-    const originalWrite = fs.writeFile;
+    const originalRename = fs.rename;
     let persistenceFailed = false;
-    fs.writeFile = async (file, ...args) => {
+    fs.rename = async (source, file) => {
       if (file === manifestFile && !persistenceFailed) {
         persistenceFailed = true;
         throw Object.assign(new Error("Injected manifest persistence failure"), { code: "EIO" });
       }
-      return originalWrite(file, ...args);
+      return originalRename(source, file);
     };
     try {
       const failedPersistence = await setupGstack({ target, silent: true, resolveCheckout: fixtureResolver, expectedCommit: null });
@@ -164,7 +164,7 @@ try {
       assert.equal(await fs.readFile(skillFile, "utf8"), upgraded);
       assert.equal(await fs.readFile(settings, "utf8"), settingsBytes.toString());
     } finally {
-      fs.writeFile = originalWrite;
+      fs.rename = originalRename;
     }
     let reachedCommit = false;
     const failedCommit = await setupGstack({ target, silent: true, expectedCommit: null, resolveCheckout: async (options) => {

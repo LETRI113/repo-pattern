@@ -97,8 +97,9 @@ export function wizardPages(state, data) {
     ...data.localSettings.filter((field) => !MODEL_SETTING_NAMES.has(field.name)).map((field) => ({ id: `local:${field.name}`, name: field.name, title: field.name, kind: "text", mask: field.mask, initial: field.initial, placeholder: field.placeholder, validate: field.validate })),
     { id: "effort", title: "Choose effort level", kind: "one", options: EFFORT_LEVELS.map((value) => ({ value, label: value })) },
     { id: "permission", title: "Allow bypass permissions mode?", note: claudeVersionSupportsUserScope(data.claudeCodeVersion) ? (data.legacyBypass ? `Legacy project bypassPermissions detected; Claude Code v2.1.257+ requires explicit transfer to user settings. ${BYPASS_USER_SCOPE_DISCLOSURE}` : BYPASS_USER_SCOPE_DISCLOSURE) : "Claude Code uses project-scoped bypassPermissions settings.", kind: "one", options: [{ value: "deny", label: "No" }, { value: "allow", label: "Yes" }] },
+    { id: "withCommitMsgHook", title: "Install the Git commit-msg hook for this repository and its worktrees?", kind: "one", options: [{ value: false, label: "No" }, { value: true, label: "Yes" }] },
     { id: "attribution", title: "Commit attribution?", kind: "one", options: [{ value: "off", label: "off" }, { value: "on", label: "on" }, { value: "custom", label: "custom" }] },
-    ...(state.attributionConfig.mode === "custom" ? [{ id: "attributionCommit", title: "Custom commit attribution", kind: "text", initial: "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>", validate: (value) => String(value || "").trim() ? true : "Required" }] : [])
+    ...(state.attributionConfig.mode === "custom" ? [{ id: "attributionCommit", title: "Custom commit attribution", kind: "text", initial: data.currentCommitAttribution || "", validate: (value) => String(value || "").trim() ? true : "Required" }] : [])
   ];
   return [
     ...(state.migrationChoice === "pending" ? [{ id: "migrationChoice", title: "Run migrate?", kind: "one", options: [{ value: "no", label: "No" }, { value: "yes", label: "Yes" }] }] : []),

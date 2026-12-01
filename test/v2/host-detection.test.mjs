@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { verifyNative } from "../../packages/adapters/verify.ts";
+import { defaultManifest } from "../../packages/core/model.ts";
+
+test("native diagnosis probes only explicitly requested clients outside the target", async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "rp-client-test-"));
+  t.after(() => fs.rm(base, {recursive:true, force:true}));
+  const root = path.join(base, "workspace"), tools = path.join(base, "bin");
+  await fs.mkdir(root);
+  await fs.mkdir(tools);
+  const manifest = defaultManifest(["codex"]);
+  const marker = path.join(root, "unexpected-execution");
+  const name = process.platform === "win32" ? "codex.exe" : "codex";
+  await fs.writeFile(path.join(root, name), "#!/bin/sh\ntouch '" + marker + "'\n", {mode:0o755});
+  const original = process.env.PATH;
+  t.after(() => { process.env.PATH = original; });
+  process.env.PATH = [".", root, tools].join(path.delimiter);
+  const diagnose = probe => verifyNative(root, manifest, [], probe);
+  const normal = await diagnose(false);
+  assert.equal(normal.reports[0].client.status, "unchecked");
+  assert.deepEqual(normal.findings, []);
+  const missing = await diagnose(true);
+  assert.equal(missing.reports[0].client.status, "unavailable");
+  assert.deepEqual(missing.findings, ["codex: local CLI version unavailable"]);
+  await assert.rejects(fs.access(marker), {code:"ENOENT"});
+  if (process.platform === "win32") return;
+
+  const binary = path.join(tools, name);
+  await fs.writeFile(binary, '#!/bin/sh\n[ "$1" = --version ] && [ "$PWD" = "$HOME" ] && [ "$CODEX_HOME" = "$HOME" ] && echo "codex-cli 0.172.0"\n', {mode:0o755});
+  const detected = await diagnose(true);
+  assert.deepEqual(detected.reports[0].client, {surface:"local-cli",status:"detected",version:"0.172.0",trust:"unverified"});
+  assert.deepEqual(detected.findings, []);
+  await fs.writeFile(binary, '#!/bin/sh\necho "unexpected or sensitive output"\n', {mode:0o755});
+  const unrecognized = await diagnose(true);
+  assert.equal(unrecognized.reports[0].client.status, "unrecognized");
+  assert.doesNotMatch(JSON.stringify(unrecognized), /sensitive/);
+});

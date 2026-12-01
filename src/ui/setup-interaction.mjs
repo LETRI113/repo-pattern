@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { askPassword, askText, printBox, selectMany, selectOne } from "./prompt.mjs";
 import { BYPASS_USER_SCOPE_DISCLOSURE, claudeVersionSupportsUserScope, setUserBypassPermission } from "../setup/bypass-permissions.mjs";
 import { collectMcpValues, mcpInputFields, persistedMcpValues, readMcpConfig, listAvailableMcpServers } from "../mcp.mjs";
@@ -8,12 +9,13 @@ import { runSetupWizard } from "./setup-wizard.mjs";
 export const DEFAULT_MCP_SERVERS = ["context7", "tavily", "gitnexus"];
 export const defaultMcpServers = DEFAULT_MCP_SERVERS;
 
+const settingsTemplate = createRequire(import.meta.url)("../../.claude.example/settings.local.example.json");
 const LOCAL_SETTINGS_FIELDS = [
-  ["ANTHROPIC_BASE_URL", "https://example.com/v1", askText, validateUrl],
+  ["ANTHROPIC_BASE_URL", settingsTemplate.env.ANTHROPIC_BASE_URL, askText, validateUrl],
   ["ANTHROPIC_AUTH_TOKEN", "", askPassword, validateRequired],
-  ["ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-4-8", askText, validateRequired],
-  ["ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-4-6", askText, validateRequired],
-  ["ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-4-5", askText, validateRequired]
+  ["ANTHROPIC_DEFAULT_OPUS_MODEL", settingsTemplate.env.ANTHROPIC_DEFAULT_OPUS_MODEL, askText, validateRequired],
+  ["ANTHROPIC_DEFAULT_SONNET_MODEL", settingsTemplate.env.ANTHROPIC_DEFAULT_SONNET_MODEL, askText, validateRequired],
+  ["ANTHROPIC_DEFAULT_HAIKU_MODEL", settingsTemplate.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, askText, validateRequired]
 ];
 const RETRY_SECRET_LOCAL_SETTINGS = new Set(["ANTHROPIC_AUTH_TOKEN", "CONTEXT7_API_KEY", "TAVILY_API_KEY"]);
 const LOCAL_SETTINGS_PLACEHOLDERS = { ANTHROPIC_AUTH_TOKEN: "sk-.............." };
@@ -45,11 +47,11 @@ export async function chooseOptionalSkills(initialValues = [], prompt = selectMa
   return prompt({ message: "Step 3/6 — Optional external skills", options: groupedOptionalSkillOptions(OPTIONAL_SKILLS), initialValues });
 }
 
-export async function chooseAttributionConfig(select = selectOne, text = askText, print = printBox) {
+export async function chooseAttributionConfig(select = selectOne, text = askText, print = printBox, currentCommitAttribution = "") {
   print("Step 6/6 — Claude Code commit attribution", ["Controls .claude/settings.json attribution.commit."]);
   const mode = await select({ message: "Commit attribution?", options: [{ value: "off", label: "off", description: "disable Co-Authored-By trailer" }, { value: "on", label: "on", description: "use Claude Code default" }, { value: "custom", label: "custom", description: "write your own commit attribution" }], initialValue: "off" });
   if (mode !== "custom") return { mode };
-  return { mode, commit: await text("Custom commit attribution", { initial: "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>", validate: validateRequired }) };
+  return { mode, commit: await text("Custom commit attribution", { initial: currentCommitAttribution, validate: validateRequired }) };
 }
 
 export function groupedMcpOptions(servers) {
@@ -92,11 +94,12 @@ export function localSettingsFields(retryLocalSettingsEnv, promptInitialValues) 
   }));
 }
 
-export function setupInteractionData({ claudeCodeVersion, autoRules, availableMcpServers, mcpDefinitions, retryLocalSettingsEnv, promptInitialValues }) {
+export function setupInteractionData({ currentCommitAttribution = "", claudeCodeVersion, autoRules, availableMcpServers, mcpDefinitions, retryLocalSettingsEnv, promptInitialValues }) {
   return {
     claudeCodeVersion,
+    currentCommitAttribution,
     mcpServers: groupedMcpOptions(availableMcpServers.map((name) => ({ value: name, label: name, hint: mcpDefinitions[name]?.[name]?.description }))),
-    mcpInputs: (selectedServers) => mcpInputFields(Object.assign({}, ...selectedServers.map((name) => mcpDefinitions[name] || {}))),
+    mcpInputs: (selectedServers) => mcpInputFields(Object.assign({}, ...selectedServers.map((name) => mcpDefinitions[name] || {}))).filter((input) => input.kind !== "secret"),
     ruleModes: [
       { value: "auto", label: "auto", hint: `detect from project (${autoRules.join(", ")})` },
       { value: "manual", label: "manual", hint: "choose rule packs by type" },

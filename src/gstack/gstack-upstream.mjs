@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { appendGitignoreLine } from "../shared/fs-utils.mjs";
 import { runRuntimeCommand, runtimeEnvironment, GSTACK_RUNTIME_TIMEOUTS } from "./gstack-runtime.mjs";
 
 export const GSTACK_UPSTREAM_MANIFEST = "upstream-manifest.json";
@@ -115,17 +116,16 @@ async function assertNoSymlinkPath(target, file) {
 
 async function snapshotPath(file, root) {
   const snapshot = path.join(root, String((await fs.readdir(root)).length));
-  try {
-    const stat = await fs.lstat(file);
-    if (stat.isSymbolicLink()) throw new Error(`gstack snapshot source must not be a symlink: ${file}`);
-    await fs.cp(file, snapshot, { recursive: true, force: true });
-    const copied = await fs.lstat(file);
-    if (copied.isSymbolicLink()) throw new Error(`gstack snapshot source changed to a symlink: ${file}`);
-    return { file, snapshot, exists: true };
-  } catch (error) {
+  let stat;
+  try { stat = await fs.lstat(file); }
+  catch (error) {
     if (error.code === "ENOENT") return { file, exists: false };
     throw error;
   }
+  if (stat.isSymbolicLink()) throw new Error(`gstack snapshot source must not be a symlink: ${file}`);
+  await fs.cp(file, snapshot, { recursive: true, force: true, verbatimSymlinks: true });
+  if ((await fs.lstat(snapshot)).isSymbolicLink()) throw new Error(`gstack snapshot source changed to a symlink: ${file}`);
+  return { file, snapshot, exists: true };
 }
 
 export async function runUpstreamLocalSetup({ target, checkout, statePath, publicationRoots, runCommand = runRuntimeCommand, browserSkipped = process.env.GSTACK_SKIP_PLAYWRIGHT === "1" }) {
@@ -140,6 +140,7 @@ export async function runUpstreamLocalSetup({ target, checkout, statePath, publi
     GSTACK_HOME: path.join(runtime, "state"),
     PLAYWRIGHT_BROWSERS_PATH: path.join(runtime, "chromium"),
     GSTACK_SKIP_FONTS: "1",
+    GSTACK_SKIP_COREUTILS: "1",
     GSTACK_HARNESS_AUTO: "0",
     GSTACK_SETUP_RUNNING: "1"
   });
@@ -170,7 +171,12 @@ export async function runUpstreamLocalSetup({ target, checkout, statePath, publi
 }
 
 export async function snapshotUpstreamTransaction({ target, checkout, statePath, publicationRoots }) {
-  const root = await fs.mkdtemp(path.join(target, ".gstack-upstream-transaction-"));
+  const transactions = path.join(target, ".repo-pattern", "transactions");
+  await assertNoSymlinkPath(target, transactions);
+  await fs.mkdir(transactions, { recursive: true });
+  // Standalone gstack callers may not have run the provisioning ignore step.
+  await appendGitignoreLine(transactions, "*");
+  const root = await fs.mkdtemp(path.join(transactions, "gstack-"));
   const files = [checkout, statePath, path.join(target, ".repo-pattern-runtime"), path.join(target, ".claude", "settings.json"), ...publicationRoots.map((relative) => path.join(target, ".claude", "skills", relative))];
   const entries = [];
   try {
@@ -189,7 +195,7 @@ export async function snapshotUpstreamTransaction({ target, checkout, statePath,
           await fs.rm(entry.file, { recursive: true, force: true });
           if (entry.exists) {
             await assertNoSymlinkPath(target, entry.file);
-            await fs.cp(entry.snapshot, entry.file, { recursive: true, force: true });
+            await fs.cp(entry.snapshot, entry.file, { recursive: true, force: true, verbatimSymlinks: true });
           }
         } catch (error) {
           errors.push(`${entry.file}: ${error.message}`);

@@ -22,6 +22,19 @@ const cliPath = path.join(repoRoot, "bin", "repo-pattern.mjs");
 const secretSentinel = "do-not-persist-anthropic-token";
 const authTokenName = ["ANTHROPIC", "AUTH", "TOKEN"].join("_");
 
+test("upgrading an existing policy keeps project rules and installs each required deny once", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-policy-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.mkdir(path.join(root, ".claude"));
+  const file = path.join(root, ".claude", "settings.json");
+  await fs.writeFile(file, JSON.stringify({ permissions: { deny: ["Write", "EnterWorktree"], ask: ["Read"], additionalDirectories: ["lib"] } }));
+  for (let i = 0; i < 2; i++) await writeClaudeSettings({ sourceRoot: repoRoot, target: root });
+  const { permissions } = JSON.parse(await fs.readFile(file, "utf8"));
+  assert.deepEqual(permissions.deny, ["Write", "EnterWorktree", "Agent(claude)", "Agent(fork)", "ExitWorktree"]);
+  assert.deepEqual(permissions.ask, ["Read"]);
+  assert.deepEqual(permissions.additionalDirectories, ["lib"]);
+});
+
 test("settings writers reconcile the managed Agent hook and preserve unrelated events", async () => {
   // protects=managed Agent hook reconciliation; fails_when=unrelated hooks/settings are removed or managed entries duplicate; no_claim=does not prove live provider behavior
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-agent-settings-"));

@@ -9,7 +9,7 @@ import { checkModuleLimits } from "../../scripts/check-module-limits.mjs";
 let fixtureFunctionId = 0;
 
 function functionRange(startOffset, endOffset, count, blocks = []) {
-  return { functionName: `fixture-${fixtureFunctionId++}`, ranges: [{ startOffset, endOffset, count, isBlockCoverage: blocks.length > 0 }, ...blocks] };
+  return { functionName: `fixture-${fixtureFunctionId++}`, isBlockCoverage: blocks.length > 0, ranges: [{ startOffset, endOffset, count }, ...blocks] };
 }
 
 async function coverageFixture(name, functions, { spaced = false, extraScoped = false } = {}) {
@@ -79,4 +79,14 @@ async function runQualityGateChecks() {
 test("quality gates checks", async () => {
   // protects=module limits and ECC line, function, branch, missing-report, scope, and path handling; fails_when=quality gate accepts invalid coverage or leaves fixtures; no_claim=live coverage generation.
   await runQualityGateChecks();
+});
+
+test("V8 coverage credits a block inherited from a covered enclosing range on another run", async t => {
+  const first = functionRange(0, 23, 1, [{startOffset: 0, endOffset: 7, count: 0}]);
+  const fixture = await coverageFixture("complementary", [first]);
+  t.after(() => fs.rm(fixture.root, {recursive:true,force:true}));
+  const second = functionRange(0, 23, 1, [{startOffset: 8, endOffset: 18, count: 0}]);
+  await fs.writeFile(path.join(fixture.coverage, "second.json"), v8Fixture(fixture.file, [second]));
+  const summary = await checkEccCoverage({coverageDirectory: fixture.coverage, projectRoot: fixture.root, report:false});
+  assert.deepEqual(summary.aggregate.branch, {covered:2, total:2});
 });

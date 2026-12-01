@@ -3,54 +3,93 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
   workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Test signed release inputs and package provenance
+        run: node --test .github/workflows/scripts/check-release-inputs.test.mjs .github/workflows/scripts/verify-npm-release.test.mjs
+      - run: npm audit
+      - name: Scan the npm lockfile against OSV
+        run: |
+          set -euo pipefail
+          scanner="$RUNNER_TEMP/osv-scanner"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/google/osv-scanner/releases/download/v2.3.5/osv-scanner_linux_amd64 --output "$scanner"
+          printf '%s  %s\n' bb30c580afe5e757d3e959f4afd08a4795ea505ef84c46962b9a738aa573b41b "$scanner" | sha256sum --check
+          chmod 700 "$scanner"
+          "$scanner" scan source -L package-lock.json
+
   validate:
     name: Node ${{ matrix.node }} · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        node: [20, 22, 24]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [22, 24, 26]
+        include:
+          - os: ubuntu-latest
+            node: 20
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Check generated JSON Schemas
+        run: npm run schemas && git diff --exit-code -- schemas
+
       - name: Verify Bun
         run: bun --version
 
-      - name: Run tests
-        if: matrix.node != 24
+      - name: Run native POSIX suites
+        if: runner.os != 'Windows' && (runner.os != 'Linux' || matrix.node != 24)
         run: npm test
+
+      - name: Run Windows source suites
+        if: runner.os == 'Windows'
+        run: npm run test:windows
+
+      - name: Test v2 core coverage on Linux Node 24
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: npm run test:core-coverage
 
       - name: Check module limits
         run: npm run check:module-limits
 
       - name: Run coverage on Linux Node 24
         if: runner.os == 'Linux' && matrix.node == 24
-        run: npm run test:coverage -- "origin/${GITHUB_BASE_REF:-main}"
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: npm run test:coverage -- "origin/${GITHUB_BASE_REF:-$DEFAULT_BRANCH}"
 
       - name: Pack and smoke-test installed package
         shell: bash
@@ -58,21 +97,68 @@ jobs:
           set -euo pipefail
           root=$(mktemp -d)
           trap 'rm -rf "$root"' EXIT
-          mkdir "$root/pack" "$root/install" "$root/target"
+          install="$root/packed installation"
+          mkdir "$root/pack" "$install" "$root/target"
           git -C "$root/target" init -q
           git -C "$root/target" config user.email test@example.com
           git -C "$root/target" config user.name 'Repo Pattern Test'
-          npm pack --pack-destination "$root/pack" >/dev/null
+          marker() { node -p '"repo-pattern-fixture-" + require("node:crypto").randomBytes(24).toString("hex")'; }
+          export CONTEXT7_API_KEY="$(marker)" TAVILY_API_KEY="$(marker)"
+          npm pack --foreground-scripts --pack-destination "$root/pack" > "$root/pack.log" 2>&1
           archive=$(find "$root/pack" -name '*.tgz' -print -quit)
-          npm install --prefix "$root/install" --no-save "$archive" >/dev/null
-          bin="$root/install/node_modules/.bin/repo-pattern"
+          npm install --prefix "$install" --no-save "$archive" >/dev/null
+          bin="$install/node_modules/.bin/repo-pattern"
+          REPO_PATTERN_TEST_BIN=$(node -p 'const p = require("./package.json"); require("node:path").resolve(process.argv[1], p.name, p.bin["repo-pattern"])' "$install/node_modules")
+          export REPO_PATTERN_TEST_BIN
+          node .github/workflows/scripts/check-packed-environment.mjs "$archive" "$root/pack.log"
+          unset CONTEXT7_API_KEY TAVILY_API_KEY
           (cd "$RUNNER_TEMP" && "$bin" --help >/dev/null)
           version=$(cd "$RUNNER_TEMP" && "$bin" --version)
-          test "$version" = "repo-pattern 1.2.7"
-          (cd "$RUNNER_TEMP" && "$bin" setup --target "$root/target" --setup-pipeline none --yes >/dev/null)
-          test -f "$root/target/.claude/settings.json"
-          test -f "$root/target/.mcp.json"
-          test -f "$root/target/.repo-pattern/.repo-pattern.lock.json"
+          expected=$(node -p "require('./package.json').version")
+          test "$version" = "repo-pattern $expected"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            mkdir "$root/native project"
+            git -C "$root/native project" init -q
+            RP_SHIM=$(cygpath -w "$bin.cmd")
+            RP_PROJECT=$(cygpath -w "$root/native project")
+            export RP_SHIM RP_PROJECT
+            RP_VERSION="$expected" pwsh -NoProfile -NonInteractive -Command '
+              $ErrorActionPreference = "Stop"
+              Set-Location -LiteralPath $env:RP_PROJECT
+              $version = & $env:RP_SHIM --version
+              if ($LASTEXITCODE -ne 0 -or $version -ne "repo-pattern $env:RP_VERSION") { throw "Unexpected CLI version: $version" }
+              & $env:RP_SHIM init --host "claude,codex" --target $env:RP_PROJECT --offline --yes --json
+              if ($LASTEXITCODE -ne 0) { throw "Native init failed ($LASTEXITCODE)" }
+              & $env:RP_SHIM apply --target $env:RP_PROJECT --offline --yes --json
+              if ($LASTEXITCODE -ne 0) { throw "Native apply failed ($LASTEXITCODE)" }
+              foreach ($file in "repo-pattern.config.json", "AGENTS.md", "CLAUDE.md", ".repo-pattern/lock.json", ".repo-pattern/state/ledger.json") {
+                if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing setup output: $file" }
+              }
+              $manifest = Get-Content -Raw -LiteralPath "repo-pattern.config.json" | ConvertFrom-Json
+              if (($manifest.hosts -join ",") -ne "claude,codex") { throw "Native setup lost the host selection" }
+            '
+          fi
+          if [[ "$expected" == 1.* ]]; then
+            "$bin" setup --target "$root/target" --setup-pipeline none --yes >/dev/null
+            test -f "$root/target/.claude/settings.json"
+            test -f "$root/target/.mcp.json"
+            test -f "$root/target/.repo-pattern/.repo-pattern.lock.json"
+            test ! -e "$root/target/.git/hooks/commit-msg"
+            "$bin" setup --target "$root/target" --setup-pipeline none --yes --with-commit-msg-hook >/dev/null
+          else
+            if [[ "$expected" == 2.0.* ]]; then
+              "$bin" setup --target "$root/target" --yes --offline >/dev/null
+            else
+              "$bin" init --target "$root/target" --yes --offline >/dev/null
+              "$bin" apply --target "$root/target" --yes --offline >/dev/null
+            fi
+            test -f "$root/target/.repo-pattern/lock.json"
+            test ! -e "$root/target/.git/hooks/commit-msg"
+            node -e 'const fs = require("node:fs"); const p = process.argv[1]; const m = JSON.parse(fs.readFileSync(p)); m.attribution = "off"; fs.writeFileSync(p, JSON.stringify(m));' "$root/target/repo-pattern.config.json"
+            "$bin" apply --target "$root/target" --yes --offline >/dev/null
+            "$bin" install-git-hook --target "$root/target" --yes --json >/dev/null
+            git -C "$root/target" add .repo-pattern/lock.json
+          fi
           test -x "$root/target/.git/hooks/commit-msg"
           printf 'tracked\n' > "$root/target/tracked"
           git -C "$root/target" add tracked
@@ -82,7 +168,12 @@ jobs:
             echo 'Claude co-author trailer was not removed' >&2
             exit 1
           fi
-          if tar -tzf "$archive" | grep -E '/(test|fixtures|plans|self-check|phase-1-baseline|\.github/workflows)/|(^|/)scripts/(test|self-check)' ; then
+          tar -tzf "$archive" > "$root/pack-list"
+          node --test test/v2/cli-e2e.test.mjs test/v2/setup-version.test.mjs
+          for path in package/bin/repo-pattern.mjs package/dist/v2.mjs package/schemas/{ledger,lock,manifest}.schema.json; do
+            grep -Fxq "$path" "$root/pack-list"
+          done
+          if grep -E '/(test|fixtures|plans|self-check|phase-1-baseline|\.github/workflows)/|(^|/)scripts/(test|self-check)' "$root/pack-list"; then
             echo 'development files found in package archive' >&2
             exit 1
           fi

@@ -1,3 +1,5 @@
+import "../fixtures/offline-guard.mjs";
+import { provisionFixture as provisionProject } from "../fixtures/ecc-runtime.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -7,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { auditProject } from "../../src/audit.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
 import { GSTACK_REVIEW_SIDECARS, removeEccPluginSettings, resolveGstackCheckout, setupGstack } from "../../src/gstack/gstack.mjs";
-import { provisionProject } from "../../src/setup/provision.mjs";
+
 import { updateClaudePermissions } from "../../src/setup/settings.mjs";
 import { setupProject } from "../../src/setup/setup.mjs";
 import { commitGstackFixture, installGstackSafetyFixture, installGstackUpstreamSetupFixture, writeEccGitFixture } from "../fixtures/fixtures.mjs";
@@ -15,7 +17,7 @@ import { test } from "node:test";
 
 const cliDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.dirname(path.dirname(cliDir));
-const cliPath = path.join(repoRoot, "bin", "repo-pattern.mjs");
+const cliPath = path.join(repoRoot, "src", "cli.mjs");
 const secretSentinel = "do-not-persist-anthropic-token";
 const originalDoctorLog = console.log;
 const originalLog = console.log;
@@ -215,10 +217,11 @@ console.log = () => {};
 try {
   const localSettingsPath = path.join(failedGstackProvisionTarget, ".claude", "settings.local.json");
   await fs.mkdir(path.dirname(localSettingsPath));
-  await fs.writeFile(localSettingsPath, JSON.stringify({
+  const originalSettings = JSON.stringify({
     env: { ANTHROPIC_AUTH_TOKEN: "existing-token" },
     enabledPlugins: { "ecc@ecc": true }
-  }), { mode: 0o600 });
+  });
+  await fs.writeFile(localSettingsPath, originalSettings, { mode: 0o600 });
   await writeEccGitFixture(failedGstackProvisionTarget);
   const originalPath = process.env.PATH;
   const gitPath = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
@@ -238,16 +241,11 @@ try {
   } finally {
     process.env.PATH = originalPath;
   }
-  const failedLock = JSON.parse(await fs.readFile(path.join(failedGstackProvisionTarget, ".repo-pattern", ".repo-pattern.lock.json"), "utf8"));
-  assert.equal(failedLock.ecc.status, "manual-plugin-install-required");
-  assert.equal(failedLock.gstack.status, "failed");
-  assert.equal(failedLock.gstack.installMode, "project-local");
-  const localSettings = await fs.readFile(localSettingsPath, "utf8");
-  assert.match(localSettings, /ecc@ecc/);
-  assert.match(localSettings, /replacement-token/);
-  await fs.access(path.join(failedGstackProvisionTarget, ".claude", "rules", "ecc", "common"));
-  assert.equal((await auditProject(failedGstackProvisionTarget)).state, "PARTIAL");
-  await assert.rejects(() => doctorProject(failedGstackProvisionTarget), /Doctor failed/);
+  for (const generated of [".repo-pattern/.repo-pattern.lock.json", ".claude/rules/ecc", ".claude/rules/workflow.md", ".claude/commands"]) {
+    await assert.rejects(fs.access(path.join(failedGstackProvisionTarget, generated)), { code: "ENOENT" });
+  }
+  assert.equal(await fs.readFile(localSettingsPath, "utf8"), originalSettings);
+
 } finally {
   console.log = originalLog;
   await fs.rm(failedGstackProvisionTarget, { recursive: true, force: true });
@@ -362,6 +360,7 @@ try {
       target: bothProvisionTarget,
       mcpServers: ["context7", "tavily", "gitnexus"],
       setupPipeline: "both",
+      eccMode: "plugin",
       migrate: true,
       planTuneHooks: true,
       localSettingsEnv: { ANTHROPIC_AUTH_TOKEN: secretSentinel },

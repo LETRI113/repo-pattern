@@ -1,3 +1,4 @@
+import { applyFixtureRules as applyEccRules } from "../fixtures/ecc-runtime.mjs";
 import "../fixtures/offline-guard.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -6,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { explainRules, ECC_RULE_PACKS, invalidEccRules, normalizeEccRules, selectEccRules } from "../../src/ecc/ecc-rules.mjs";
-import { applyEccRules, buildAgentManifest, clearEccRules, validateAgentManifest } from "../../src/ecc/rules.mjs";
+import { buildAgentManifest, clearEccRules, validateAgentManifest } from "../../src/ecc/rules.mjs";
 import { ensureEccCache } from "../../src/ecc/ecc-source.mjs";
 
 async function writeGitFixture(target, { rule = "common", agent = "agent.md" } = {}) {
@@ -132,9 +133,7 @@ test("ECC cache handling preserves existing-cache and offline fixture behavior",
   try {
     const cache = path.join(target, ".repo-pattern", "cache", "ECC");
     await fs.mkdir(path.join(cache, "rules"), { recursive: true });
-    const skipped = [];
-    assert.equal(await ensureEccCache(target, { progress: { skipOperation: (id) => skipped.push(id) } }), cache);
-    assert.deepEqual(skipped, ["ecc-cache"]);
+    await assert.rejects(() => ensureEccCache(target), /not a Git repository/);
   } finally {
     await fs.rm(target, { recursive: true, force: true });
   }

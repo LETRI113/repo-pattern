@@ -34,12 +34,12 @@ test("Herdr integration rejects tracked settings and hook symlinks", async () =>
   }
 });
 
-test("Herdr integration preserves hooks and socket reporting", async () => {
+test("Herdr integration preserves hooks and socket reporting", async (t) => {
   // protects=Herdr hook merge, optional-skill installation, dry-run no-write behavior, and socket reporting; fails_when=existing hooks are lost, dry-run writes, or agent sessions report incorrectly; no_claim=live Herdr upstream availability.
-  await runHerdrChecks();
+  await runHerdrChecks(t);
 });
 
-export async function runHerdrChecks() {
+export async function runHerdrChecks(t) {
   const { applyHerdrHook, installHerdrIntegration, HERDR_COMMAND } = await import("../../src/herdr.mjs");
   const other = { matcher: "startup", hooks: [{ type: "command", command: "keep-me" }] };
   const input = { custom: { kept: true }, hooks: { SessionStart: [other], Stop: [other] } };
@@ -113,58 +113,65 @@ export async function runHerdrChecks() {
     assert.deepEqual(await fs.readdir(home), [".claude"]);
     assert.deepEqual(await fs.readdir(path.join(home, ".claude")), ["settings.json"]);
 
-    const socketPath = path.join(root, "socket");
-    const messages = [];
-    const server = net.createServer((client) => {
-      let data = "";
-      client.on("data", (chunk) => {
-        data += chunk;
-        if (data.includes("\n")) {
-          messages.push(JSON.parse(data.trim()));
-          client.end('{}\n');
-        }
-      });
-    });
-    await new Promise((resolve, reject) => { server.once("error", reject); server.listen(socketPath, resolve); });
-    const run = (input, env = {}) => new Promise((resolve, reject) => {
-      const child = spawn("sh", [script, "session"], { env: { PATH: process.env.PATH, HOME: home, HERDR_ENV: "1", HERDR_SOCKET_PATH: socketPath, HERDR_PANE_ID: "pane-test", ...env }, stdio: ["pipe", "pipe", "pipe"] });
-      let stderr = "";
-      child.stderr.on("data", (chunk) => { stderr += chunk; });
-      child.on("error", reject);
-      child.on("close", (code) => { try { assert.equal(code, 0, stderr); resolve(); } catch (error) { reject(error); } });
-      child.stdin.end(JSON.stringify(input));
-    });
-    try {
-      const payload = { hook_event_name: "SessionStart", session_id: "session-test", source: "startup", transcript_path: "/tmp/transcript" };
-      await run(payload);
-      assert.equal(messages.length, 1);
-      assert.equal(messages[0].method, "pane.report_agent_session");
-      assert.equal(messages[0].params.agent_session_id, "session-test");
-      assert.equal(messages[0].params.pane_id, "pane-test");
-      assert.equal(messages[0].params.agent, "claude");
-      await run(payload, { HERDR_ENV: "0" });
-      await run({ ...payload, agent_id: "subagent" });
-      await run(payload, { HERDR_SOCKET_PATH: path.join(root, "missing") });
-      await run(payload, { PATH: "/bin", CURSOR_VERSION: "test" });
-      assert.equal(messages.length, 1);
-      const commandResult = spawnSync("sh", ["-c", HERDR_COMMAND], { input: JSON.stringify(payload), env: { PATH: process.env.PATH, CLAUDE_PROJECT_DIR: target, HOME: home }, encoding: "utf8" });
-      assert.equal(commandResult.status, 0, commandResult.stderr);
-      await new Promise((resolve, reject) => {
-        const child = spawn("sh", ["-c", HERDR_COMMAND], {
-          env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: target, HERDR_ENV: "1", HERDR_SOCKET_PATH: socketPath, HERDR_PANE_ID: "pane-command" },
-          stdio: ["pipe", "pipe", "pipe"]
+    await t.test("reports a session through the Unix domain socket", async childTest => {
+      const socketPath = path.join(root, "socket");
+      const messages = [];
+      const server = net.createServer((client) => {
+        let data = "";
+        client.on("data", (chunk) => {
+          data += chunk;
+          if (data.includes("\n")) {
+            messages.push(JSON.parse(data.trim()));
+            client.end('{}\n');
+          }
         });
-        child.on("error", reject);
-        child.on("close", (code) => { try { assert.equal(code, 0); resolve(); } catch (error) { reject(error); } });
-        child.stdin.end(JSON.stringify(payload));
       });
-      assert.equal(messages.length, 2);
-      assert.equal(messages[1].method, "pane.report_agent_session");
-      assert.equal(messages[1].params.pane_id, "pane-command");
-      assert.equal(messages[1].params.agent_session_id, "session-test");
-    } finally {
-      await new Promise((resolve) => server.close(resolve));
-    }
+      try {
+        await new Promise((resolve, reject) => { server.once("error", reject); server.listen(socketPath, resolve); });
+      } catch (error) {
+        if (process.env.CI || !["EPERM", "EACCES"].includes(error.code)) throw error;
+        return childTest.skip(`Unix socket listen unavailable in this sandbox (${error.code})`);
+      }
+      const run = (input, env = {}) => new Promise((resolve, reject) => {
+        const child = spawn("sh", [script, "session"], { env: { PATH: process.env.PATH, HOME: home, HERDR_ENV: "1", HERDR_SOCKET_PATH: socketPath, HERDR_PANE_ID: "pane-test", ...env }, stdio: ["pipe", "pipe", "pipe"] });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => { stderr += chunk; });
+        child.on("error", reject);
+        child.on("close", (code) => { try { assert.equal(code, 0, stderr); resolve(); } catch (error) { reject(error); } });
+        child.stdin.end(JSON.stringify(input));
+      });
+      try {
+        const payload = { hook_event_name: "SessionStart", session_id: "session-test", source: "startup", transcript_path: "/tmp/transcript" };
+        await run(payload);
+        assert.equal(messages.length, 1);
+        assert.equal(messages[0].method, "pane.report_agent_session");
+        assert.equal(messages[0].params.agent_session_id, "session-test");
+        assert.equal(messages[0].params.pane_id, "pane-test");
+        assert.equal(messages[0].params.agent, "claude");
+        await run(payload, { HERDR_ENV: "0" });
+        await run({ ...payload, agent_id: "subagent" });
+        await run(payload, { HERDR_SOCKET_PATH: path.join(root, "missing") });
+        await run(payload, { PATH: "/bin", CURSOR_VERSION: "test" });
+        assert.equal(messages.length, 1);
+        const commandResult = spawnSync("sh", ["-c", HERDR_COMMAND], { input: JSON.stringify(payload), env: { PATH: process.env.PATH, CLAUDE_PROJECT_DIR: target, HOME: home }, encoding: "utf8" });
+        assert.equal(commandResult.status, 0, commandResult.stderr);
+        await new Promise((resolve, reject) => {
+          const child = spawn("sh", ["-c", HERDR_COMMAND], {
+            env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: target, HERDR_ENV: "1", HERDR_SOCKET_PATH: socketPath, HERDR_PANE_ID: "pane-command" },
+            stdio: ["pipe", "pipe", "pipe"]
+          });
+          child.on("error", reject);
+          child.on("close", (code) => { try { assert.equal(code, 0); resolve(); } catch (error) { reject(error); } });
+          child.stdin.end(JSON.stringify(payload));
+        });
+        assert.equal(messages.length, 2);
+        assert.equal(messages[1].method, "pane.report_agent_session");
+        assert.equal(messages[1].params.pane_id, "pane-command");
+        assert.equal(messages[1].params.agent_session_id, "session-test");
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
   } finally {
     skill.revision = oldRevision;
     if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;

@@ -1,3 +1,4 @@
+import { provisionFixture as provisionProject } from "../fixtures/ecc-runtime.mjs";
 import "../fixtures/offline-guard.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -8,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { auditProject } from "../../src/audit.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
 import { GSTACK_REVIEW_SIDECARS, resolveGstackCheckout } from "../../src/gstack/gstack.mjs";
-import { provisionProject } from "../../src/setup/provision.mjs";
+
 import { commitGstackFixture, installGstackSafetyFixture, installGstackUpstreamSetupFixture, writeEccGitFixture } from "../fixtures/fixtures.mjs";
 import { test } from "node:test";
 
@@ -121,6 +122,7 @@ const fixtureResolver = (options) => resolveGstackCheckout({ ...options, expecte
     target: gstackProvisionTarget,
     mcpServers: ["context7", "tavily", "gitnexus"],
     setupPipeline: "both",
+    eccMode: "plugin",
     optionalSkills: ["nextjs-pattern"],
     applyRules: false,
     resolveGstackCheckout: fixtureResolver
@@ -132,6 +134,7 @@ const fixtureResolver = (options) => resolveGstackCheckout({ ...options, expecte
     target: gstackProvisionTarget,
     mcpServers: ["context7", "tavily", "gitnexus"],
     setupPipeline: "both",
+    eccMode: "plugin",
     optionalSkills: ["impeccable"],
     applyRules: false,
     resolveGstackCheckout: fixtureResolver

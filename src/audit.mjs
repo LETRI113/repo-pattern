@@ -3,6 +3,7 @@ import path from "node:path";
 import { exists, isTracked, readJson, readRepoConfig, readRepoLock } from "./shared/fs-utils.mjs";
 import { validateProjectGstack } from "./gstack/gstack.mjs";
 import { expectedOptionalSkillDirs } from "./skills.mjs";
+import { hasManagedCommandInventory } from "./ecc/ecc-workflow-ownership.mjs";
 
 const HARDCODED_PATH_RE = /"\/home\/|"\/Users\/|"[A-Za-z]:\\\\/;
 const GENERATED_ATTRIBUTION_HOOK_SOURCE = "generated-attribution-removal";
@@ -17,15 +18,26 @@ function hasOnlyGeneratedAttributionHooks(settings) {
   return Object.values(settings.hooks || {}).flat().every((entry) => MANAGED_SAFETY_HOOK_SOURCES.has(entry?._repo_pattern_source));
 }
 
-async function hasOnlyGeneratedAttributionHookFile(target) {
+async function hasOnlyGeneratedAttributionHookFile(target, settings) {
   const hooksDir = path.join(target, ".claude", "hooks");
-  if (!exists(hooksDir)) return true;
+  const required = new Set();
+  for (const entry of Object.values(settings.hooks || {}).flat()) {
+    if (entry?._repo_pattern_source === GENERATED_ATTRIBUTION_HOOK_SOURCE) required.add("remove-generated-attribution.mjs");
+    if (entry?._repo_pattern_source === AGENT_INPUT_HOOK_SOURCE) required.add("sanitize-agent-input.mjs");
+    for (const hook of Array.isArray(entry?.hooks) ? entry.hooks : []) {
+      const match = /\.claude\/hooks\/([^"'/\s]+)/.exec(hook?.command || "");
+      if (match) required.add(match[1]);
+    }
+  }
+  if (!exists(hooksDir)) return required.size === 0;
   try {
+    if (!(await fs.lstat(hooksDir)).isDirectory()) return false;
     const entries = await fs.readdir(hooksDir, { withFileTypes: true });
     const config = await readRepoConfig(target, {});
     const hasHerdr = expectedOptionalSkillDirs(config.optionalSkills || []).includes("herdr");
     const allowed = ["remove-generated-attribution.mjs", "sanitize-agent-input.mjs", ...(hasHerdr ? ["herdr-agent-state.sh"] : [])];
-    return entries.length > 0 && entries.every((entry) => entry.isFile() && allowed.includes(entry.name));
+    const present = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
+    return entries.length > 0 && entries.every((entry) => entry.isFile() && allowed.includes(entry.name)) && [...required].every((name) => present.has(name));
   } catch {
     return false;
   }
@@ -102,7 +114,7 @@ export async function auditProject(target, { output = null, silent = false } = {
     ? await fileContains(path.join(target, ".mcp.json"), HARDCODED_PATH_RE)
     : false;
 
-  const hasManagedEccWorkflows = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache" && (lock.ecc?.appliedCommands || []).length > 0;
+  const hasManagedEccWorkflows = await hasManagedCommandInventory(target, lock.ecc);
   const allowWorkflowRule = repoPattern?.ecc?.installMode === "standalone" || hasManagedEccWorkflows;
   const result = {
     target,
@@ -121,7 +133,7 @@ export async function auditProject(target, { output = null, silent = false } = {
     hasManagedEccWorkflows,
     hasClaudeWorkflowRule: exists(path.join(target, ".claude", "rules", "workflow.md")),
     hasClaudeHooksDir: exists(path.join(target, ".claude", "hooks")),
-    hasOnlyGeneratedAttributionHookFile: await hasOnlyGeneratedAttributionHookFile(target),
+    hasOnlyGeneratedAttributionHookFile: await hasOnlyGeneratedAttributionHookFile(target, settings),
     hasClaudeScriptsDir: exists(path.join(target, ".claude", "scripts")),
     hasClaudeRulesDir: exists(path.join(target, ".claude", "rules")),
     hasClaudeAgentsDir,
@@ -143,7 +155,7 @@ export async function auditProject(target, { output = null, silent = false } = {
     (result.hasSettingsHooks && !usesGstack && !result.hasOnlyGeneratedAttributionHooks && !result.hasRepoPatternJson) ||
     (result.hasClaudeSkillsDir && !repoPattern && !allowSourceSkills) ||
     (result.hasClaudeCommandsDir && !result.hasManagedEccWorkflows) ||
-    (result.hasClaudeHooksDir && !result.hasOnlyGeneratedAttributionHookFile) ||
+    !result.hasOnlyGeneratedAttributionHookFile ||
     result.hasClaudeScriptsDir ||
     (result.hasClaudeRulesDir && (repoPattern
       ? ((result.hasClaudeEccRulesDir && !result.hasManagedEccRules) || (allowWorkflowRule && !result.hasOnlyEccRulesDir && result.hasClaudeEccRulesDir))

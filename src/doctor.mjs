@@ -43,13 +43,10 @@ async function addEccChecks(check, audit, lock, target) {
   if (managedAgentsClaimed) {
     check(audit.hasClaudeAgentsDir, ".claude/agents exists for managed ECC agents");
     check(isValidEccAgentProvenance(lock.ecc), ".repo-pattern/.repo-pattern.lock.json ECC agent provenance and manifest are valid");
-    check(await verifyAgentInventory(path.join(target, ".claude", "agents"), appliedAgents), ".claude/agents exactly matches the locked ECC SHA-256 manifest");
+    check(await verifyAgentInventory(path.join(target, ".claude", "agents"), appliedAgents), "all locked ECC agents exist and match their SHA-256 hashes");
   }
   if (lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache" && Array.isArray(lock.ecc?.appliedCommands) && lock.ecc.appliedCommands.length > 0) {
-    const presentCommands = await Promise.all(lock.ecc.appliedCommands.map((name) =>
-      fs.lstat(path.join(target, ".claude", "commands", name)).then((stat) => stat.isFile() && !stat.isSymbolicLink(), () => false)
-    ));
-    check(presentCommands.every(Boolean), "all locked ECC workflows exist under .claude/commands");
+    check(audit.hasManagedEccWorkflows, "all locked ECC workflows exist under .claude/commands");
   }
 }
 
@@ -166,10 +163,10 @@ export async function doctorProject(target, { updateLock = false, dryRun = false
   const managedSkills = (repoPattern.runtime?.localSkills === true || managedEccSkills.length > 0) && audit.hasOnlyManagedSkills;
   check(!audit.hasClaudeSkillsDir || allowSourceSkills || audit.hasRepoPatternJson, ".claude/skills is preserved for initialized repo-pattern projects");
   check(!audit.hasClaudeCommandsDir || audit.hasManagedEccWorkflows, ".claude/commands contains only repo-pattern-managed ECC workflows when present");
-  check(!audit.hasClaudeHooksDir || audit.hasOnlyGeneratedAttributionHookFile, ".claude/hooks contains only repo-pattern-managed hooks");
+  check(audit.hasOnlyGeneratedAttributionHookFile, ".claude/hooks contains only repo-pattern-managed hooks");
   check(!audit.hasClaudeScriptsDir, ".claude/scripts does not exist");
   check(!audit.hasClaudeEccRulesDir || audit.hasManagedEccRules, ".claude/rules/ecc is repo-pattern-managed when present");
-  if (isStandaloneEcc) {
+  if (isStandaloneEcc && repoPattern.ecc?.rulesEnabled !== false) {
     check(audit.hasClaudeWorkflowRule, ".claude/rules/workflow.md exists for standalone workspace guardrails");
   }
   check(audit.hasClaudeDir, ".claude exists");
@@ -196,6 +193,19 @@ export async function doctorProject(target, { updateLock = false, dryRun = false
   check(repoPattern.runtime?.localScripts === false, ".repo-pattern/.repo-pattern.json runtime.localScripts=false");
   check(repoPattern.runtime?.localRules === false || (isStandaloneEcc && audit.hasManagedEccRules), ".repo-pattern/.repo-pattern.json runtime.localRules=false unless standalone ECC rules are managed");
 
+  if (lock.ecc?.appliedSkills !== undefined) {
+    const inventory = lock.ecc.appliedSkills;
+    const skills = path.join(target, ".claude", "skills");
+    let valid = Array.isArray(inventory);
+    for (const name of valid ? inventory : []) {
+      if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) { valid = false; break; }
+      const folder = path.join(skills, name);
+      const directory = async (file) => fs.lstat(file).then((stat) => stat.isDirectory(), () => false);
+      valid = await directory(skills) && await directory(folder) && await fs.lstat(path.join(folder, "SKILL.md")).then((stat) => stat.isFile(), () => false);
+      if (!valid) break;
+    }
+    check(valid, "all locked ECC skills contain a regular SKILL.md");
+  }
   const settings = await readJson(path.join(target, ".claude", "settings.json"), {});
   if (settings.permissions?.defaultMode === "bypassPermissions" && claudeVersionSupportsUserScope(await detectClaudeCodeVersion())) {
     infoRows.push("Project permissions.defaultMode=bypassPermissions is ineffective in Claude Code v2.1.257+; user-scope bypass affects every project. No settings were changed.");

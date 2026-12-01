@@ -1,9 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { appendGitignoreLine, ensureDir, ensureRepoPatternGitignore, exists, isTracked, readJson, readPrivateJson, readRepoLock, repoLockPath, writeJson, writePrivateJson } from "./shared/fs-utils.mjs";
+import { appendGitignoreLine, ensureDir, ensureRepoPatternGitignore, isTracked, readPrivateJson, readRepoLock, repoLockPath, writePrivateJson } from "./shared/fs-utils.mjs";
 import { collectMcpValues, mcpInputFields, mcpSecretPrompt, parseMcpPlaceholder as parsePlaceholder } from "./ui/mcp-interaction.mjs";
-import { printBox, printSummary, style } from "./ui/prompt.mjs";
+import { printSummary, style } from "./ui/prompt.mjs";
+import { claudeServerEnvironment, readMcpConfig } from "./shared/mcp-catalog.mjs";
+
 export { collectMcpValues, mcpInputFields, mcpSecretPrompt, validateRelativeMcpPath } from "./ui/mcp-interaction.mjs";
+export { listAvailableMcpServers, readMcpConfig } from "./shared/mcp-catalog.mjs";
 
 const SECRET_HELP_URLS = {
   CONTEXT7_API_KEY: "https://context7.com/dashboard",
@@ -31,13 +34,6 @@ export async function readGeneratedMcpValues(target) {
   return values;
 }
 
-export async function listAvailableMcpServers(sourceRoot) {
-  const serverDir = path.join(sourceRoot, "mcp", "servers");
-  const entries = await fs.readdir(serverDir);
-  return entries.filter((name) => name.endsWith(".json")).map((name) => path.basename(name, ".json")).sort();
-}
-
-
 function missingRequiredInputs(inputs, values) {
   return inputs.filter((input) => !input.defaultValue && !values[input.name]);
 }
@@ -56,29 +52,14 @@ function replacePlaceholders(value, values) {
 
 export function applyMcpValues(mcpServers, values = {}) {
   const { ANTHROPIC_AUTH_TOKEN: _ignored, ...safeValues } = values;
-  return replacePlaceholders(mcpServers, safeValues);
-}
-
-export async function readMcpConfig({ sourceRoot, mcpServers: selectedServers = [] }) {
-  const availableServers = await listAvailableMcpServers(sourceRoot);
-  const enabledServers = [...new Set(selectedServers || [])];
-  const invalid = enabledServers.filter((name) => !availableServers.includes(name));
-  if (invalid.length > 0) throw new Error(`Unknown MCP server(s): ${invalid.join(", ")}. Available: ${availableServers.join(", ")}`);
-
-  const mcpServers = {};
-  for (const name of enabledServers) {
-    const serverData = await readJson(path.join(sourceRoot, "mcp", "servers", `${name}.json`));
-    Object.assign(mcpServers, serverData);
-  }
-
-  return { enabledServers, mcpServers };
+  return replacePlaceholders(mcpServers, withoutPersistedMcpValues(safeValues));
 }
 
 function warnMissingMcpValues(mcpServers, values, { silent = false, output = null } = {}) {
   const missing = missingRequiredInputs(mcpInputFields(mcpServers), { ...process.env, ...values });
   if (missing.length === 0) return [];
   const names = missing.map((input) => input.name);
-  if (!silent) (output?.warn || console.warn)(style("info", `MCP values missing: ${names.join(", ")}. Export env vars or edit .mcp.json before using those servers.`));
+  if (!silent) (output?.warn || console.warn)(style("info", `MCP values missing: ${names.join(", ")}. Export these variables before starting the host.`));
   return names;
 }
 
@@ -95,11 +76,9 @@ async function syncEnabledMcpServers(target, servers, { dryRun = false, silent =
       "disableBypassPermissionsMode": "disable"
     },
     "hooks": {}
-  });
+  }, { label: ".claude/settings.json", parentLabel: ".claude" });
 
-  settings.enabledMcpjsonServers = servers;
-
-  await writePrivateJson(settingsPath, settings, { dryRun, silent, label: ".claude/settings.json", parentLabel: ".claude" });
+  await writePrivateJson(settingsPath, { ...settings, enabledMcpjsonServers: servers }, { dryRun, silent, label: ".claude/settings.json", parentLabel: ".claude" });
 }
 
 export async function generateMcp({ sourceRoot, target, mcpServers: selectedServers = [], mcpValues = {}, yes = false, dryRun = false, progress = null, silent = false, output = null }) {
@@ -113,11 +92,20 @@ export async function generateMcp({ sourceRoot, target, mcpServers: selectedServ
   const operation = progress?.beginOperation?.({ id: "mcp-generation", label: "Generating MCP workspace", totalUnits: 4, unitLabel: "items", weight: 1 });
   let completed = 0;
   const advance = (detail) => operation?.update({ completedUnits: ++completed, totalUnits: 4, detail });
-  const { enabledServers, mcpServers } = await readMcpConfig({ sourceRoot, mcpServers: selectedServers });
+  const { enabledServers, mcpServers, credentialNames } = await readMcpConfig({ sourceRoot, mcpServers: selectedServers, includeCredentialNames: true });
   if (isTracked(target, ".mcp.json")) throw new Error(".mcp.json is tracked. Untrack it before generating MCP config with local values.");
   if (isTracked(target, ".claude/settings.json")) throw new Error(".claude/settings.json is tracked. Untrack it before enabling MCP servers.");
-  const values = await collectMcpValues(mcpServers, { yes: yes || silent, values: mcpValues });
+  const previous = await readGeneratedMcpValues(target);
+  for (const [name, saved] of Object.entries(previous)) {
+    if (process.env[name] !== saved) {
+      throw new Error(`Export the saved ${name} from the existing .mcp.json before migrating it to an environment reference.`);
+    }
+  }
+  const values = await collectMcpValues(mcpServers, { yes: yes || silent, values: withoutPersistedMcpValues(mcpValues), environmentSecrets: true });
   const resolvedMcpServers = applyMcpValues(mcpServers, values);
+  if (credentialNames.length) {
+    for (const server of Object.values(resolvedMcpServers)) server.env = claudeServerEnvironment(credentialNames, server.env);
+  }
 
   try {
     await ensureDir(target, { dryRun, silent });

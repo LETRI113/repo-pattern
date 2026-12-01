@@ -58,9 +58,7 @@ test("shared linked-worktree hook reads each worktree mode", async () => {
   execFileSync("git", ["commit", "-qm", "initial"], { cwd: main });
   const linked = `${main} linked worktree`;
   execFileSync("git", ["worktree", "add", "-q", "-b", "linked-mode", linked], { cwd: main });
-  const sharedHooks = path.join(main, ".git", "shared hooks");
-  await fs.mkdir(sharedHooks);
-  execFileSync("git", ["config", "core.hooksPath", sharedHooks], { cwd: main });
+  const sharedHooks = path.join(main, ".git", "hooks");
   await fs.rm(path.join(main, ".claude"), { recursive: true, force: true });
   await fs.mkdir(path.join(main, ".claude"));
   await fs.writeFile(path.join(main, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ _repo_pattern_source: "generated-attribution-removal", _repo_pattern_attribution_mode: "off" }] } }));
@@ -76,4 +74,38 @@ test("shared linked-worktree hook reads each worktree mode", async () => {
     assert.equal(result.status, 0, contract);
     assert.equal(await fs.readFile(message, "utf8"), expected, contract);
   }
+  await fs.rm(path.join(linked, ".claude"), { recursive: true });
+  const trailer = "Co-Authored-By: Claude <noreply@anthropic.com>";
+  execFileSync("git", ["commit", "--allow-empty", "-qm", "Subject", "-m", trailer], { cwd: linked });
+  assert.match(execFileSync("git", ["log", "-1", "--format=%B"], { cwd: linked, encoding: "utf8" }), /Co-Authored-By: Claude/);
+});
+
+test("Git requires the original project hook to pass its installed fingerprint", async t => {
+  const root = await repo();
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
+  const hooks = path.join(root, ".git", "hooks");
+  const hook = path.join(hooks, "commit-msg");
+  const backup = path.join(hooks, "commit-msg.repo-pattern-original");
+  const commit = () => spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+    "commit", "--allow-empty", "-qm", "fixture"], {cwd:root, encoding:"utf8"});
+  await fs.writeFile(hook, "#!/bin/sh\nexit 0\n", {mode:0o755});
+  await installCommitMsgHook({target:root, sourceRoot:path.resolve(".")});
+  const saved = await fs.readFile(backup, "utf8");
+  await fs.unlink(backup);
+  assert.notEqual(commit().status, 0);
+  await fs.writeFile(backup, saved.replace("exit 0", "echo changed > hook-ran"));
+  assert.notEqual(commit().status, 0);
+  await assert.rejects(fs.access(path.join(root, "hook-ran")), {code:"ENOENT"});
+  await fs.rename(backup, backup + "-local");
+  await fs.writeFile(backup + "-local", saved);
+  await fs.symlink(backup + "-local", backup);
+  assert.notEqual(commit().status, 0);
+  await fs.unlink(backup);
+  await fs.writeFile(backup, saved);
+  assert.equal(commit().status, 0);
+  assert.equal((await installCommitMsgHook({target:root, sourceRoot:path.resolve("."), remove:true})).status, "removed");
+  await fs.unlink(hook);
+  await installCommitMsgHook({target:root, sourceRoot:path.resolve(".")});
+  await fs.unlink(backup);
+  assert.equal(commit().status, 0);
 });

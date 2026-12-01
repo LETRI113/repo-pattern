@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.8] - Unreleased
+
+- Restrict bundled MCP provider credentials to their intended server in generated Claude settings, including on hosts that inherit the parent environment. Codex retains per-server environment allowlists.
+- Return matching process and JSON exit codes for invalid v2 arguments, workspace conflicts and doctor findings.
+
+- ECC refresh verifies the pinned Git content, reports unmanaged path conflicts and restores earlier changes if a promotion fails. Switching delivery modes through setup reconciles local files, settings and the lock.
+- Provisioning restores settings, credentials, commands, workflow guidance and the prior lock together after late failures.
+- Upgrades preserve project-specific permissions and merge required worktree denies. The opt-in Git hook respects the repository where the commit runs.
+- MCP templates pin package versions and use environment references for secrets. Setup adds ignores only for generated project files.
+- gstack preparation resolves Markdown references by their exact spelling in the pinned Git tree. An old filename in a comment no longer blocks installation on case-insensitive macOS volumes.
+- The manifest CLI adds project planning, journaled application, recovery and local Claude Code and Codex adapters alongside v1 setup.
+- Migration carries recorded v1 ECC and optional skill commits into the shared lock. Fresh clones can use committed host instructions and reviewed npm locks with Git CRLF checkout conversion.
+
 ## [1.2.7] - 2026-11-26
 
 ### Added

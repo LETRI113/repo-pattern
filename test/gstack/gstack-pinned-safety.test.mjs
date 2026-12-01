@@ -71,25 +71,28 @@ export async function runGstackPinnedSafetyChecks() {
     assert.equal(installed.status, "installed", JSON.stringify(installed));
     const unmanaged = path.join(root, "unmanaged");
     await fs.mkdir(unmanaged);
-    const rejectedUpgrade = spawnSync(process.execPath, [new URL("../../bin/repo-pattern.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", unmanaged, "--dry-run"], { env: gitEnv, encoding: "utf8" });
+    const rejectedUpgrade = spawnSync(process.execPath, [new URL("../../src/cli.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", unmanaged, "--dry-run"], { env: gitEnv, encoding: "utf8" });
     assert.equal(rejectedUpgrade.status, 1, rejectedUpgrade.stderr);
     assert.match(rejectedUpgrade.stderr, /repo-pattern-managed gstack installation is required/);
     assert.deepEqual(await fs.readdir(unmanaged), []);
     const beforeUpgrade = await fs.readFile(path.join(target, ".claude/skills/careful/SKILL.md"), "utf8");
-    const upgradePreview = spawnSync(process.execPath, [new URL("../../bin/repo-pattern.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", target, "--dry-run"], { env: gitEnv, encoding: "utf8" });
+    const upgradePreview = spawnSync(process.execPath, [new URL("../../src/cli.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", target, "--dry-run"], { env: gitEnv, encoding: "utf8" });
     assert.equal(upgradePreview.status, 0, upgradePreview.stdout + upgradePreview.stderr);
     assert.equal(await fs.readFile(path.join(target, ".claude/skills/careful/SKILL.md"), "utf8"), beforeUpgrade);
     const settingsFile = path.join(target, ".claude/settings.json");
     const originalSettings = await fs.readFile(settingsFile, "utf8");
+    await fs.writeFile(settingsFile, JSON.stringify({ hooks: { PreToolUse: "invalid", PostToolUse: [null] } }));
+    const malformedHooks = spawnSync(process.execPath, [new URL("../../src/cli.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", target, "--dry-run"], { env: gitEnv, encoding: "utf8" });
+    assert.equal(malformedHooks.status, 0, malformedHooks.stderr);
     await fs.writeFile(settingsFile, "{");
-    const invalidSettingsUpgrade = spawnSync(process.execPath, [new URL("../../bin/repo-pattern.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", target, "--dry-run"], { env: gitEnv, encoding: "utf8" });
+    const invalidSettingsUpgrade = spawnSync(process.execPath, [new URL("../../src/cli.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", target, "--dry-run"], { env: gitEnv, encoding: "utf8" });
     assert.equal(invalidSettingsUpgrade.status, 1, invalidSettingsUpgrade.stderr);
     assert.ok(invalidSettingsUpgrade.stderr.trim());
     assert.equal(await fs.readFile(settingsFile, "utf8"), "{");
     assert.equal(await fs.readFile(path.join(target, ".claude/skills/careful/SKILL.md"), "utf8"), beforeUpgrade);
     await fs.writeFile(settingsFile, originalSettings);
     await fs.writeFile(path.join(checkout, "local-note.txt"), "preserve local edits");
-    const dirtyUpgrade = spawnSync(process.execPath, [new URL("../../bin/repo-pattern.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", target, "--dry-run"], { env: gitEnv, encoding: "utf8" });
+    const dirtyUpgrade = spawnSync(process.execPath, [new URL("../../src/cli.mjs", import.meta.url).pathname, "upgrade-gstack", "--target", target, "--dry-run"], { env: gitEnv, encoding: "utf8" });
     assert.equal(dirtyUpgrade.status, 1, dirtyUpgrade.stderr);
     assert.match(dirtyUpgrade.stderr, /Git checkout operation failed/);
     assert.equal(await fs.readFile(path.join(checkout, "local-note.txt"), "utf8"), "preserve local edits");
@@ -99,7 +102,8 @@ export async function runGstackPinnedSafetyChecks() {
     await fs.mkdir(boundary);
     await fs.writeFile(outside, "unchanged");
     const generatedSettings = JSON.parse(await fs.readFile(path.join(target, ".claude/settings.json"), "utf8"));
-    const env = { ...process.env, HOME: home, ...generatedSettings.env };
+    // The pinned shell hooks invoke Python. Disable its interpreter cache in the synthetic home.
+    const env = { ...process.env, HOME: home, PYTHONDONTWRITEBYTECODE: "1", ...generatedSettings.env };
     const statePath = env.GSTACK_HOME;
     assert.ok(statePath);
     await fs.mkdir(statePath, { recursive: true });
@@ -142,7 +146,7 @@ export async function runGstackPinnedSafetyChecks() {
     assert.equal(writer.status, 0, writer.stderr);
     assert.equal(writer.stdout, statePath);
     assert.equal(await fs.readFile(outside, "utf8"), "unchanged");
-    assert.deepEqual(await fs.readdir(home), []);
+    assert.deepEqual(await fs.readdir(home, { recursive: true }), []);
     const settings = JSON.parse(await fs.readFile(path.join(target, ".claude/settings.json"), "utf8"));
     assert.deepEqual(settings.hooks || {}, {});
   } finally {

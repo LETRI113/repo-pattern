@@ -1,3 +1,4 @@
+import { legacyTestArgs } from "./test-v1.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,7 +14,7 @@ function run(command, args, environment) {
 
 const coverageDirectory = await mkdtemp(path.join(os.tmpdir(), "repo-pattern-v8-"));
 try {
-  const testArgs = ["--test", "--test-concurrency=1", process.env.RUNNER_TEST_PATH || "test/*/*.test.mjs"];
+  const testArgs = process.env.RUNNER_TEST_PATH ? ["--test", "--test-concurrency=1", process.env.RUNNER_TEST_PATH] : await legacyTestArgs();
   await run(process.execPath, testArgs, { ...process.env, NODE_V8_COVERAGE: coverageDirectory });
   await run(process.execPath, ["scripts/check-coverage.mjs"], { ...process.env, NODE_V8_COVERAGE: coverageDirectory, RUNNER_LANE: "check-coverage.mjs" });
   await run(process.execPath, ["scripts/check-diff-coverage.mjs", process.argv[2] || "HEAD"], { ...process.env, NODE_V8_COVERAGE: coverageDirectory, RUNNER_LANE: "check-diff-coverage.mjs" });

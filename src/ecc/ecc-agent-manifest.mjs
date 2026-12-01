@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertNoSymlink, openRegular, statIfPresent } from "../shared/atomic-file.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -40,31 +41,43 @@ async function inspectRegularTree(root, { requireNonEmpty = false, label = "ECC 
 }
 
 async function sha256(file) {
-  const content = await fs.readFile(file);
-  return createHash("sha256").update(content).digest("hex");
+  const handle = await openRegular(file);
+  try { return createHash("sha256").update(await handle.readFile()).digest("hex"); }
+  finally { await handle.close(); }
+}
+
+function portableName(relative) {
+  return relative.split("/").every(part => part && !/[\x00-\x1f<>:"\\|?*]/.test(part) &&
+    !/[. ]$/.test(part) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
 }
 
 export function validateAgentManifest(manifest) {
   if (!Array.isArray(manifest) || manifest.length === 0) return false;
   let previous = null;
+  const names = new Set();
   for (const entry of manifest) {
     if (!entry || typeof entry !== "object" || typeof entry.path !== "string" || typeof entry.sha256 !== "string") return false;
-    if (!entry.path || entry.path.startsWith("/") || entry.path.includes("\\") || entry.path.split("/").some((part) => !part || part === "." || part === "..") || !SHA256_RE.test(entry.sha256)) return false;
+    const key = entry.path.normalize("NFC").toLowerCase();
+    if (!portableName(entry.path) || names.has(key) || !SHA256_RE.test(entry.sha256)) return false;
+    names.add(key);
     if (previous !== null && compareAgentPaths(previous, entry.path) >= 0) return false;
     previous = entry.path;
   }
   return true;
 }
 
-export async function buildAgentManifest(root) {
-  const files = await inspectRegularTree(root, { requireNonEmpty: true });
+export async function buildAgentManifest(root, selectedFiles) {
+  const files = selectedFiles ?? await inspectRegularTree(root, { requireNonEmpty: true });
   return await Promise.all(files.map(async (file) => ({ path: posixRelative(root, file), sha256: await sha256(file) })));
 }
 
 export async function verifyAgentInventory(root, manifest) {
   if (!validateAgentManifest(manifest)) return false;
   try {
-    return JSON.stringify(await buildAgentManifest(root)) === JSON.stringify(manifest);
+    for (const entry of manifest) {
+      if (await sha256(path.join(root, entry.path)) !== entry.sha256) return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -75,6 +88,37 @@ export function isValidEccAgentProvenance(ecc, eccRepoUrl) {
     ecc?.agentsSource === eccRepoUrl &&
     REVISION_RE.test(ecc?.agentsRevision || "") &&
     validateAgentManifest(ecc?.appliedAgents);
+}
+
+// Only paths recorded by the previous synchronization may be replaced or removed.
+export async function planAgentChanges(root, previous, selected, source) {
+  const inventory = previous.appliedAgents?.length ? previous : previous.retainedAgentInventory;
+  if (inventory && !isValidEccAgentProvenance(inventory, source)) throw new Error("Invalid ECC agent ownership manifest.");
+  if (selected.length && !validateAgentManifest(selected)) throw new Error("Invalid ECC agent paths in pinned source.");
+  const owned = new Map((inventory?.appliedAgents ?? []).map(entry => [entry.path, entry.sha256]));
+  const desired = new Map(selected.map(entry => [entry.path, entry.sha256]));
+  const changes = [];
+  for (const relative of new Set([...owned.keys(), ...desired.keys()])) {
+    const file = path.join(root, relative);
+    await assertNoSymlink(file);
+    const stat = await statIfPresent(file);
+    const expected = owned.get(relative);
+    if (stat && (!stat.isFile() || !expected || await sha256(file) !== expected)) {
+      throw new Error("ECC ownership conflict: .claude/agents/" + relative);
+    }
+    if (stat && expected === desired.get(relative)) continue;
+    if (stat || desired.has(relative)) {
+      const before = stat ? expected : null;
+      changes.push({relative, install:desired.has(relative), async validate(file, promoted = false) {
+        const digest = promoted ? desired.get(relative) : before;
+        const current = await statIfPresent(file);
+        if (current ? !current.isFile() || await sha256(file) !== digest : digest !== null) {
+          throw new Error("ECC ownership conflict: .claude/agents/" + relative);
+        }
+      }});
+    }
+  }
+  return changes;
 }
 
 export { inspectRegularTree };

@@ -2,7 +2,7 @@
   "shadcn": {
     "command": "npx",
     "args": [
-      "shadcn@latest",
+      "shadcn@4.23.1",
       "mcp"
     ],
     "description": "shadcn/ui component registry, documentation, and UI generation"

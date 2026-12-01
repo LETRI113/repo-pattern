@@ -1,3 +1,4 @@
+import { applyFixtureRules as applyEccRules, provisionFixture as provisionProject } from "../fixtures/ecc-runtime.mjs";
 import "../fixtures/offline-guard.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -10,8 +11,8 @@ import { auditProject } from "../../src/audit.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
 import { printAudit } from "../../src/ui/reports.mjs";
 import { selectEccWorkflowBundle } from "../../src/ecc/ecc-workflows.mjs";
-import { applyEccRules } from "../../src/ecc/rules.mjs";
-import { provisionProject } from "../../src/setup/provision.mjs";
+
+
 
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 
@@ -27,6 +28,7 @@ function initGitCache(cacheDir) {
 }
 
 async function seedMultiStackEccCache(eccCache) {
+  await fs.rm(eccCache, { recursive: true, force: true });
   for (const pack of ["common", "typescript", "react", "web", "python", "golang", "rust"]) {
     await fs.mkdir(path.join(eccCache, "rules", pack), { recursive: true });
     await fs.writeFile(path.join(eccCache, "rules", pack, "coding-style.md"), `# ${pack}\n`);

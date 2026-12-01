@@ -3,7 +3,7 @@
     "command": "npx",
     "args": [
       "-y",
-      "@playwright/mcp",
+      "@playwright/mcp@0.0.86",
       "--browser",
       "chrome"
     ],

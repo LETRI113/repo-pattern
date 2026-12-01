@@ -74,7 +74,9 @@ async function runCoverageCliChecks() {
   try {
     await fs.mkdir(path.join(runnerRoot, "scripts"));
     await fs.copyFile(runnerSource, path.join(runnerRoot, "scripts", "test-coverage.mjs"));
-    assert.match(await fs.readFile(path.join(runnerRoot, "scripts", "test-coverage.mjs"), "utf8"), /"--test", "--test-concurrency=1"/);
+    await fs.copyFile(path.join(repoRoot, "scripts", "test-v1.mjs"), path.join(runnerRoot, "scripts", "test-v1.mjs"));
+    await fs.mkdir(path.join(runnerRoot, "test", "unit"), { recursive: true });
+    await fs.writeFile(path.join(runnerRoot, "test", "unit", "offline.test.mjs"), "import {test} from 'node:test'; test('fixture', () => {});\n");
     const events = path.join(runnerRoot, "events.jsonl");
     await fs.writeFile(path.join(runnerRoot, "scripts", "lane.mjs"), `import fs from 'node:fs/promises'; import path from 'node:path'; const event={lane:process.env.RUNNER_LANE || path.basename(process.argv[1]), coverage:process.env.NODE_V8_COVERAGE, args:process.argv.slice(2)}; await fs.appendFile(process.env.RUNNER_EVENTS, JSON.stringify(event)+'\\n'); if(event.lane===process.env.RUNNER_FAIL_ON) process.exit(7);`);
     const laneNames = ["check-coverage.mjs", "check-diff-coverage.mjs"];

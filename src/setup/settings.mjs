@@ -2,9 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { withoutPersistedMcpValues } from "../mcp.mjs";
 import { ECC_PLUGIN, applyEccPluginSettings } from "../ecc/ecc.mjs";
-import { appendGitignoreLine, copyRecursive, isTracked, readJson, readPrivateJson, writePrivateJson } from "../shared/fs-utils.mjs";
+import { writeIgnoredClaudeSettings, copyRecursive, isTracked, readJson, readPrivateJson, writePrivateJson } from "../shared/fs-utils.mjs";
 import { reconcilePluginSkillSettings } from "../skills.mjs";
-import { installCommitMsgHook } from "./commit-msg-hook.mjs";
 
 const GENERATED_ATTRIBUTION_HOOK_SOURCE = "generated-attribution-removal";
 const AGENT_INPUT_HOOK_SOURCE = "agent-input-sanitization";
@@ -111,7 +110,12 @@ export async function writeClaudeSettings({ sourceRoot, target, attributionConfi
     if (!(error instanceof SyntaxError)) throw error;
     throw new Error(".claude/settings.json is malformed. Fix it before running setup.");
   }
-  const merged = validateAgentHookSettingsShape({ ...template, ...current, hooks: current.hooks || template.hooks });
+  const permissions = { ...template.permissions, ...current.permissions };
+  if (current.permissions?.deny !== undefined && !Array.isArray(current.permissions.deny)) {
+    throw new Error(".claude/settings.json permissions.deny must be an array.");
+  }
+  permissions.deny = [...new Set([...(current.permissions?.deny || []), ...(template.permissions?.deny || [])])];
+  const merged = validateAgentHookSettingsShape({ ...template, ...current, permissions, hooks: current.hooks || template.hooks });
   const settings = applyGeneratedAttributionHook(applyAgentInputHook(applyPermissionSettings(applyAttributionSetting(merged, attributionConfig), permissionConfig)), attributionConfig);
   if (testHook) await testHook();
   await writePrivateJson(path.join(target, ".claude", "settings.json"), settings, {
@@ -128,14 +132,12 @@ export async function updateClaudeAttribution({ sourceRoot, target, attributionC
   const current = await readPrivateJson(file, null, { label: ".claude/settings.json", parentLabel: ".claude" });
   const template = await readJson(path.join(sourceRoot, ".claude.example", "settings.example.json"), {});
   validateAgentHookSettingsShape(current || template);
-  await writePrivateJson(file, applyGeneratedAttributionHook(applyAttributionSetting(current || template, attributionConfig), attributionConfig), {
+  await writeIgnoredClaudeSettings(target, file, applyGeneratedAttributionHook(applyAttributionSetting(current || template, attributionConfig), attributionConfig), {
     dryRun,
     label: ".claude/settings.json",
     parentLabel: ".claude"
   });
   await copyGeneratedAttributionHook(sourceRoot, target, { dryRun });
-  await appendGitignoreLine(target, ".claude/", { dryRun });
-  return installCommitMsgHook({ target, sourceRoot, dryRun });
 }
 
 export async function updateClaudePermissions({ sourceRoot, target, permissionConfig, dryRun }) {
@@ -143,12 +145,11 @@ export async function updateClaudePermissions({ sourceRoot, target, permissionCo
   const file = path.join(target, ".claude", "settings.json");
   const current = await readPrivateJson(file, null, { label: ".claude/settings.json", parentLabel: ".claude" });
   const template = await readJson(path.join(sourceRoot, ".claude.example", "settings.example.json"), {});
-  await writePrivateJson(file, applyPermissionSettings(current || template, permissionConfig), {
+  await writeIgnoredClaudeSettings(target, file, applyPermissionSettings(current || template, permissionConfig), {
     dryRun,
     label: ".claude/settings.json",
     parentLabel: ".claude"
   });
-  await appendGitignoreLine(target, ".claude/", { dryRun });
 }
 
 export function applyLocalSettings(settings, localSettingsEnv) {
@@ -202,7 +203,7 @@ export async function writeLocalSettings({ sourceRoot, target, localSettingsEnv 
   await rejectClaudeSymlink(target, { dryRun });
   const template = await readJson(path.join(sourceRoot, ".claude.example", "settings.local.example.json"), {});
   const file = path.join(claudeDir, "settings.local.json");
-  await writePrivateJson(file, (current) => ({
+  await writeIgnoredClaudeSettings(target, file, (current) => ({
     ...reconcileLocalPluginSettings(applyLocalSettings({
       ...template,
       ...current,
@@ -214,5 +215,4 @@ export async function writeLocalSettings({ sourceRoot, target, localSettingsEnv 
     label: ".claude/settings.local.json",
     silent
   });
-  await appendGitignoreLine(target, ".claude/", { dryRun, silent });
 }

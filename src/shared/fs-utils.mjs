@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { constants } from "node:fs";
+import { assertNoSymlink, atomicFile, openRegular, statIfPresent } from "./atomic-file.mjs";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -9,15 +9,23 @@ export function exists(p) {
 }
 
 export function isTracked(root, relPath) {
+  let cwd = path.resolve(root);
+  while (!fsSync.existsSync(cwd) && path.dirname(cwd) !== cwd) cwd = path.dirname(cwd);
+  const relative = path.relative(cwd, path.resolve(root, relPath));
   try {
-    const output = execFileSync("git", ["ls-files", relPath], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"]
-    });
-    return output.trim().length > 0;
-  } catch {
-    return false;
+    return execFileSync("git", ["--literal-pathspecs", "ls-files", "-z", "--", relative], {
+      cwd, env: { ...process.env, LC_ALL: "C" }, stdio: ["ignore", "pipe", "pipe"]
+    }).length > 0;
+  } catch (error) {
+    if (error.status === 128 && !process.env.GIT_DIR && !process.env.GIT_WORK_TREE && /^fatal: not a git repository/.test(String(error.stderr))) {
+      let directory = cwd;
+      while (!fsSync.lstatSync(path.join(directory, ".git"), { throwIfNoEntry: false })) {
+        const parent = path.dirname(directory);
+        if (parent === directory) return false;
+        directory = parent;
+      }
+    }
+    throw new Error(`Cannot determine Git tracking for ${relPath}: ${String(error.stderr || error.message).trim()}`, { cause: error });
   }
 }
 
@@ -54,38 +62,23 @@ export async function ensureDir(dir, { dryRun = false, silent = false } = {}) {
     if (!silent) console.log(`[dry-run] mkdir -p ${dir}`);
     return;
   }
+  await assertNoSymlink(dir);
   await fs.mkdir(dir, { recursive: true });
 }
 
 export async function readJson(file, fallback = null) {
-  if (!exists(file)) return fallback;
-  const text = await fs.readFile(file, "utf8");
-  return JSON.parse(text);
+  return readPrivateJson(file, fallback);
 }
 
-export async function readPrivateJson(file, fallback = null, { label = path.basename(file), parentLabel = null } = {}) {
-  const parent = path.dirname(file);
-  if (parentLabel) {
-    try {
-      if ((await fs.lstat(parent)).isSymbolicLink()) throw new Error(`${parentLabel} must not be a symlink.`);
-    } catch (error) {
-      if (error.code === "ENOENT") return fallback;
-      throw error;
-    }
-  }
+export async function readPrivateJson(file, fallback = null) {
   let handle;
+  try { handle = await openRegular(file); }
+  catch (error) { if (error.code === "ENOENT") return fallback; throw error; }
   try {
-    handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch (error) {
-    if (error.code === "ENOENT") return fallback;
-    if (error.code === "ELOOP") throw new Error(`${label} must not be a symlink.`);
-    throw error;
-  }
-  try {
-    return JSON.parse(await handle.readFile("utf8"));
-  } finally {
-    await handle.close();
-  }
+    const text = await handle.readFile("utf8");
+    try { return JSON.parse(text); }
+    catch { throw new SyntaxError(`Invalid JSON in ${file}`); }
+  } finally { await handle.close(); }
 }
 
 export async function writeJson(file, data, { dryRun = false, silent = false } = {}) {
@@ -93,45 +86,17 @@ export async function writeJson(file, data, { dryRun = false, silent = false } =
     if (!silent) console.log(`[dry-run] write JSON ${file}`);
     return;
   }
-  await ensureDir(path.dirname(file), { silent });
-  await fs.writeFile(file, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+  await atomicFile(file, `${JSON.stringify(data, null, 2)}\n`);
 }
 
-export async function writePrivateJson(file, data, { dryRun = false, label = path.basename(file), parentLabel = null, silent = false } = {}) {
+export async function writePrivateJson(file, data, { dryRun = false, silent = false } = {}) {
   if (dryRun) {
     if (!silent) console.log(`[dry-run] write JSON ${file}`);
     return;
   }
-  const parent = path.dirname(file);
-  if (parentLabel) {
-    let parentStat = null;
-    try {
-      parentStat = await fs.lstat(parent);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    if (parentStat?.isSymbolicLink()) throw new Error(`${parentLabel} must not be a symlink.`);
-  }
-  await ensureDir(parent);
-  let stat = null;
-  try {
-    stat = await fs.lstat(file);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  if (stat?.isSymbolicLink()) throw new Error(`${label} must not be a symlink.`);
-  const current = typeof data === "function"
-    ? await readPrivateJson(file, {}, { label, parentLabel })
-    : null;
-  const content = `${JSON.stringify(typeof data === "function" ? data(current) : data, null, 2)}\n`;
-  const tempDir = await fs.mkdtemp(path.join(parent, `.${path.basename(file)}-`));
-  const tempFile = path.join(tempDir, path.basename(file));
-  try {
-    await fs.writeFile(tempFile, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    await fs.rename(tempFile, file);
-  } finally {
-    await fs.rm(tempDir, { recursive: true, force: true });
-  }
+  const current = typeof data === "function" ? await readPrivateJson(file, {}) : null;
+  const value = typeof data === "function" ? data(current) : data;
+  await atomicFile(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 }
 
 export async function copyRecursive(src, dest, { dryRun = false, silent = false } = {}) {
@@ -140,14 +105,7 @@ export async function copyRecursive(src, dest, { dryRun = false, silent = false 
     if (!silent) console.log(`[dry-run] copy ${src} -> ${dest}`);
     return;
   }
-  await assertCopyDestinationIsNotSymlink(path.dirname(dest));
-  try {
-    if ((await fs.lstat(dest)).isSymbolicLink()) throw new Error(`copy destination must not be a symlink: ${dest}`);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  await ensureDir(path.dirname(dest), { silent });
-  await fs.cp(src, dest, { recursive: true, force: true });
+  await copyRecursiveWithProgress(src, dest, { silent });
 }
 
 export async function scanCopyTree(source) {
@@ -172,61 +130,51 @@ export async function scanCopyTree(source) {
   return { entries, files, bytes };
 }
 
-async function assertCopyDestinationIsNotSymlink(target) {
-  const parsed = path.parse(target);
-  let current = parsed.root;
-  for (const part of target.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    if (process.platform === "darwin" && (current === "/var" || current === "/tmp" || current === "/etc")) {
-      continue;
-    }
-    try {
-      if ((await fs.lstat(current)).isSymbolicLink()) {
-        throw new Error(`copy destination must not be a symlink: ${current}`);
-      }
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      break;
-    }
-  }
-}
-
 async function copyFileWithoutFollowingDestination(source, destination, mode) {
-  let handle;
-  try {
-    handle = await fs.open(
-      destination,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
-      mode
-    );
-  } catch (error) {
-    if (error.code === "ELOOP") {
-      throw new Error(`copy destination must not be a symlink: ${destination}`);
-    }
-    throw error;
-  }
-  try {
-    await handle.writeFile(fsSync.createReadStream(source));
-    await handle.chmod(mode);
-  } finally {
-    await handle.close();
-  }
+  const input = await openRegular(source);
+  try { await atomicFile(destination, handle => handle.writeFile(input.createReadStream({ autoClose: false })), { mode: mode & 0o777 }); }
+  finally { await input.close(); }
 }
 
-export async function copyRecursiveWithProgress(source, destination, { dryRun = false, onProgress = null, silent = false } = {}) {
-  if (!exists(source)) return { files: 0, bytes: 0 };
+function inside(root, file) {
+  const relative = path.relative(root, file);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+}
+
+export async function copyRecursiveWithProgress(source, destination, { dryRun = false, onProgress = null, silent = false, sourceRoot = source, destRoot = destination } = {}) {
+  const sourceStat = await statIfPresent(source);
+  if (!sourceStat) return { files: 0, bytes: 0 };
   if (dryRun) {
     if (!silent) console.log(`[dry-run] copy ${source} -> ${destination}`);
     return { files: 0, bytes: 0 };
   }
+  await assertNoSymlink(path.dirname(source));
+  if (sourceStat.isSymbolicLink() && path.resolve(source) === path.resolve(sourceRoot)) {
+    throw new Error(`Copy source root must not be a symlink: ${source}`);
+  }
+  await assertNoSymlink(destination, true);
+  if (sourceStat.isDirectory() && inside(path.resolve(source), path.resolve(destination))) {
+    throw new Error(`Copy destination is inside its source: ${destination}`);
+  }
   const tree = await scanCopyTree(source);
+  const realRoot = await fs.realpath(sourceRoot);
+  const links = new Map();
+  for (const entry of tree.entries) {
+    if (entry.stat.isDirectory() || entry.stat.isFile()) continue;
+    if (!entry.stat.isSymbolicLink()) throw new Error(`Unsupported copy entry: ${entry.path}`);
+    const resolved = await fs.realpath(entry.path);
+    if (!inside(realRoot, resolved)) throw new Error(`Copy symlink escapes source: ${entry.path}`);
+    const target = path.join(destination, path.relative(source, entry.path));
+    const mapped = path.join(destRoot, path.relative(realRoot, resolved));
+    links.set(entry.path, path.relative(path.dirname(target), mapped) || ".");
+  }
   let copiedFiles = 0;
   let copiedBytes = 0;
   onProgress?.({ completedFiles: 0, totalFiles: tree.files, completedBytes: 0, totalBytes: tree.bytes });
   for (const entry of tree.entries) {
     const relative = path.relative(source, entry.path);
     const target = relative ? path.join(destination, relative) : destination;
-    await assertCopyDestinationIsNotSymlink(target);
+    await assertNoSymlink(target, true);
     if (entry.stat.isDirectory()) {
       await ensureDir(target);
       continue;
@@ -239,13 +187,14 @@ export async function copyRecursiveWithProgress(source, destination, { dryRun = 
       onProgress?.({ completedFiles: copiedFiles, totalFiles: tree.files, completedBytes: copiedBytes, totalBytes: tree.bytes });
       continue;
     }
-    if (entry.stat.isSymbolicLink()) await fs.symlink(await fs.readlink(entry.path), target);
+    if (entry.stat.isSymbolicLink()) await fs.symlink(links.get(entry.path), target);
   }
   return { files: tree.files, bytes: tree.bytes };
 }
 
 export async function removePath(p, { dryRun = false, silent = false } = {}) {
-  if (!exists(p)) return;
+  await assertNoSymlink(path.dirname(p));
+  if (!await statIfPresent(p)) return;
   if (dryRun) {
     if (!silent) console.log(`[dry-run] rm -rf ${p}`);
     return;
@@ -254,14 +203,13 @@ export async function removePath(p, { dryRun = false, silent = false } = {}) {
 }
 
 export async function writeIfMissing(file, content, { dryRun = false, silent = false } = {}) {
+  await assertNoSymlink(file);
   if (exists(file)) return false;
   if (dryRun) {
     if (!silent) console.log(`[dry-run] write if missing ${file}`);
     return true;
   }
-  await ensureDir(path.dirname(file), { silent });
-  await fs.writeFile(file, content, "utf8");
-  return true;
+  return atomicFile(file, content, { exclusive: true });
 }
 
 export async function replaceFile(file, content, { dryRun = false } = {}) {
@@ -269,15 +217,15 @@ export async function replaceFile(file, content, { dryRun = false } = {}) {
     console.log(`[dry-run] replace ${file}`);
     return;
   }
-  await ensureDir(path.dirname(file));
-  await fs.writeFile(file, content, "utf8");
+  await atomicFile(file, content);
 }
 
 export async function appendGitignoreLine(target, line, { dryRun = false, silent = false } = {}) {
   const file = path.join(target, ".gitignore");
   let content = "";
   try {
-    content = await fs.readFile(file, "utf8");
+    const handle = await openRegular(file);
+    try { content = await handle.readFile("utf8"); } finally { await handle.close(); }
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
@@ -287,7 +235,13 @@ export async function appendGitignoreLine(target, line, { dryRun = false, silent
     if (!silent) console.log(`[dry-run] append ${line} to ${file}`);
     return;
   }
-  await fs.writeFile(file, next, "utf8");
+  await atomicFile(file, next);
+}
+
+// Standalone v1 settings commands also need their own Git ignore protection.
+export async function writeIgnoredClaudeSettings(target, file, value, options) {
+  await writePrivateJson(file, value, options);
+  await appendGitignoreLine(target, ".claude/", options);
 }
 
 export function timestamp() {
@@ -303,6 +257,14 @@ export async function backupPaths(targetRoot, relativePaths, {
   silent = false
 } = {}) {
   const backupPrefix = path.join(targetRoot, ".repo-pattern", "backups", `${timestamp()}-`);
+  for (const rel of relativePaths) {
+    const source = path.resolve(targetRoot, rel);
+    if (path.isAbsolute(rel) || !inside(targetRoot, source) || inside(source, path.resolve(backupPrefix))) {
+      throw new Error(`Invalid backup path: ${rel}`);
+    }
+    await assertNoSymlink(path.dirname(path.join(targetRoot, rel)));
+  }
+  await assertNoSymlink(path.dirname(backupPrefix));
   const sources = relativePaths.map((rel) => ({ rel, src: path.join(targetRoot, rel) })).filter(({ src }) => exists(src));
   if (sources.length === 0) {
     if (dryRun) {
@@ -338,7 +300,7 @@ export async function backupPaths(targetRoot, relativePaths, {
       }
       const tree = trees.find((entry) => entry.src === src).tree;
       await copyRecursiveWithProgress(src, dest, {
-        silent,
+        silent, sourceRoot: targetRoot, destRoot: backupRoot,
         onProgress: ({ completedFiles: files, completedBytes: bytes }) => {
           const nextFiles = completedFiles + files;
           const nextBytes = completedBytes + bytes;

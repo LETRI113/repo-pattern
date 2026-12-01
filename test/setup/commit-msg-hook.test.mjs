@@ -61,7 +61,7 @@ test("cleans only in off mode and preserves on/custom", async () => {
 
 test("rejects malformed mode and message paths", async () => {
   // protects=operational errors; fails_when=missing config or unsafe message succeeds; no_claim=installer ownership
-  await assert.rejects(() => readManagedMode("/definitely/missing"), /Cannot read managed attribution mode/);
+  assert.equal(await readManagedMode("/definitely/missing"), null);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-hook-"));
   const target = path.join(directory, "target");
   await fs.mkdir(target);

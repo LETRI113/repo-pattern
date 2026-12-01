@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { discoverGstackDocuments, recordGstackDocuments, rewriteGstackPaths, verifyGstackDocuments } from "../../src/gstack/gstack-documents.mjs";
+import { discoverGstackDocuments, normalizeGstackDocuments, recordGstackDocuments, rewriteGstackPaths, verifyGstackDocuments } from "../../src/gstack/gstack-documents.mjs";
 import { test } from "node:test";
 
 // Fixtures stay inside the repository; no global install or downloaded code is used.
@@ -21,6 +21,7 @@ try {
   await write("shared.md", "Read [guide](references/guide.md).\n");
   await write("references/guide (copy).md", "spaced guide\n");
   await write("references/guide (notes).md", "spaced notes\n");
+  await write("references/deep (nested).md", "nested destination\n");
   for (const file of ["SKILL.md.tmpl", "test/SKILL.md", "node_modules/x.md", "CONTRIBUTING.md", "bin/source.ts"]) await write(file, "$HOME/.gstack");
   const git = (...args) => execFileSync("git", ["-C", checkout, ...args], { encoding: "utf8" });
   git("init", "-q");
@@ -88,7 +89,6 @@ try {
   await write("references/guide.md", "See [copy](guide (copy).md) and [notes](<guide (notes).md>).");
   assert.deepEqual(await discoverGstackDocuments(checkout, ["SKILL.md"]), ["SKILL.md", "references/guide (copy).md", "references/guide (notes).md", "references/guide.md"]);
   await write("references/guide (copy).md", "nested paren reference: [deep](deep (nested).md)");
-  await write("references/deep (nested).md", "nested destination\n");
   assert.deepEqual(await discoverGstackDocuments(checkout, ["SKILL.md"]), ["SKILL.md", "references/deep (nested).md", "references/guide (copy).md", "references/guide (notes).md", "references/guide.md"]);
   await write("references/guide (copy).md", "nested paren reference: [deep](<deep (nested).md>)");
   assert.deepEqual(await discoverGstackDocuments(checkout, ["SKILL.md"]), ["SKILL.md", "references/deep (nested).md", "references/guide (copy).md", "references/guide (notes).md", "references/guide.md"]);
@@ -101,4 +101,41 @@ try {
 test("gstack document checks", async () => {
   // protects=document discovery, manifest integrity, path rewriting, references, and symlink rejection; fails_when=managed documents drift or unsafe references pass; no_claim=live upstream documents.
   await runGstackDocumentChecks();
+});
+
+test("gstack follows exact Git paths and skips historical references in comments", async (t) => {
+  const checkout = await fs.mkdtemp(path.resolve(".gstack-document-case-test-"));
+  t.after(() => fs.rm(checkout, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", checkout, ...args]);
+  const write = (name, bytes) => fs.writeFile(path.join(checkout, name), bytes);
+  const skill = [
+    "<!-- Ported from APPLE-RELEASE.md,",
+    "see [legacy](archived.md) --> Read [release](apple-release.md).",
+    "Read [another spelling](APPLE-RELEASE.md).",
+    "Read [local](untracked.md).",
+  ].join("\n");
+  await write("SKILL.md", skill);
+  await write("apple-release.md", "Use the project path.");
+  await write("archived.md", "Historical project path.");
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "documents");
+  await write("untracked.md", "User project path.");
+  // Materialize the untracked spelling on case-sensitive volumes only.
+  const alias = path.join(checkout, "APPLE-RELEASE.md");
+  try { await fs.writeFile(alias, "User alias.", { flag: "wx" }); }
+  catch (error) { if (error.code !== "EEXIST") throw error; }
+  const aliasBefore = await fs.readFile(alias, "utf8");
+  const manifest = await normalizeGstackDocuments(checkout, ["SKILL.md"], (source) => source.replace("project path", "local path"));
+  assert.deepEqual(manifest.files.map((entry) => entry.path), ["SKILL.md", "apple-release.md"]);
+  assert.deepEqual(manifest.diagnostics, [
+    "SKILL.md:3: unresolved document reference APPLE-RELEASE.md",
+    "SKILL.md:4: unresolved document reference untracked.md",
+  ]);
+  assert.deepEqual(await verifyGstackDocuments(checkout, manifest), []);
+  assert.equal(await fs.readFile(path.join(checkout, "apple-release.md"), "utf8"), "Use the local path.");
+  assert.equal(await fs.readFile(path.join(checkout, "archived.md"), "utf8"), "Historical project path.");
+  assert.equal(await fs.readFile(path.join(checkout, "untracked.md"), "utf8"), "User project path.");
+  if (aliasBefore === "User alias.") assert.equal(await fs.readFile(alias, "utf8"), aliasBefore);
+  await assert.rejects(() => discoverGstackDocuments(checkout, ["APPLE-RELEASE.md"]), /Git tree/);
 });

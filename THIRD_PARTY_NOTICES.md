@@ -2,22 +2,11 @@
 
 ## ECC
 
-repo-pattern integrates with ECC (Everything Claude Code) by referencing the official ECC plugin and, when explicitly requested by the user, syncing ECC rule packs and agent definitions from the upstream repository.
-
-Source: https://github.com/affaan-m/ECC  
-License: MIT  
-Copyright (c) 2026 Affaan Mustafa
-
-repo-pattern synchronizes only ECC rule packs and `agents/**` when rules are enabled. It does not vendor ECC skills, `.agents`, commands, hooks, or scripts.
+ECC (Everything Claude Code) is distributed under the MIT License. Copyright (c) 2026 Affaan Mustafa. The standalone pack reads selected rules, agent definitions, commands and skill files from a pinned Git tree. The Claude plugin option registers the ECC marketplace at the selected revision. [Pinned license](https://github.com/affaan-m/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/LICENSE) · [ECC delivery and host mappings](docs/packs/ecc.md)
 
 ## gstack
 
-repo-pattern can provision a project-local gstack checkout when explicitly selected with `--setup-pipeline gstack`.
-
-Source: https://github.com/garrytan/gstack
-License: MIT
-
-repo-pattern does not vendor gstack. It reuses or copies a valid checkout, or shallow-clones one into the target's `.claude/skills/gstack/`; runtime state is stored in `.repo-pattern/gstack/`. It never runs upstream `gstack/setup` or modifies global gstack state.
+gstack is distributed under the MIT License. Copyright (c) 2026 Garry Tan. The v1 gstack pipeline and v2 `prepare-gstack` run the pinned upstream installer with `--local` and an isolated installer home. In v2 each clone prepares a private runtime. Applying the manifest installs its Claude skill files in the project. [Pinned license](https://github.com/garrytan/gstack/blob/237371474bda407ccd2344f696b9508c55006c2d/LICENSE) · [gstack preparation and installed files](docs/packs/gstack.md)
 
 ## Karpathy-inspired guidelines
 
@@ -28,7 +17,7 @@ repo-pattern includes Claude Code behavioral guidelines from `multica-ai/andrej-
 
 ## Optional external skills
 
-Optional skills are not bundled with repo-pattern. When explicitly selected by the user, repo-pattern downloads them from their upstream repositories into the target project's `.claude/skills/` directory.
+The manifest selects optional skills by catalog ID. For file-based delivery, the adapters copy the selected upstream files to `.claude/skills/` or `.agents/skills/`. Claude registers the catalog’s plugin entries through their pinned marketplaces. The vendored Herdr integration script has its own attribution below. [Catalog, revisions and delivery methods](docs/packs/optional-skills.md)
 
 ### taste-skill
 

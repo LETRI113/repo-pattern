@@ -1,4 +1,6 @@
+import "../fixtures/offline-guard.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +20,7 @@ function injectedAdapters() {
 }
 
 function withInteractiveTerminal(callback, { stdinTTY = true, stdoutTTY = true, env = { CI: "" } } = {}) {
+  env = { TERM: "xterm-256color", NO_COLOR: "", CONTEXT7_API_KEY: "interactive-test-key", TAVILY_API_KEY: "interactive-tavily-key", ...env };
   const originalLog = console.log;
   const originalWarn = console.warn;
   const originalStdinTty = process.stdin.isTTY;
@@ -218,7 +221,7 @@ export async function runInteractiveProvisionChecks(repoRoot) {
       const rendered = output.join("");
       assert.match(rendered, /Warnings\s+MCP values pending: CONTEXT7_API_KEY, TAVILY_API_KEY/);
       assert.doesNotMatch(rendered, /MCP values missing:|\[dry-run\]/);
-    });
+    }, { env: { CI: "", CONTEXT7_API_KEY: "", TAVILY_API_KEY: "" } });
   } finally {
     await fs.rm(warningTarget, { recursive: true, force: true });
   }
@@ -228,7 +231,11 @@ export async function runInteractiveProvisionChecks(repoRoot) {
     await fs.writeFile(path.join(gstackFailureTarget, "CLAUDE.md"), "existing instructions\n", "utf8");
     await withInteractiveTerminal(async ({ output }) => {
       const originalPath = process.env.PATH;
-      process.env.PATH = path.join(gstackFailureTarget, "missing-bin");
+      const gitOnly = path.join(gstackFailureTarget, "git-only-bin");
+      const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+      await fs.mkdir(gitOnly);
+      await fs.symlink(git, path.join(gitOnly, "git"));
+      process.env.PATH = gitOnly;
       try {
         await assert.rejects(
           () => provisionProject({

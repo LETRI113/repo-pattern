@@ -1,6 +1,6 @@
 import { execSync } from "node:child_process";
 import path from "node:path";
-import { appendGitignoreLine, ensureRepoPatternGitignore, isTracked, readRepoLock, repoLockPath, writeJson, writePrivateJson } from "../shared/fs-utils.mjs";
+import { writeIgnoredClaudeSettings, ensureRepoPatternGitignore, isTracked, readRepoLock, repoLockPath, writeJson } from "../shared/fs-utils.mjs";
 
 const ECC_PLUGIN_ID = "ecc@ecc";
 export const ECC_PLUGIN = {
@@ -38,13 +38,12 @@ function hasEccPlugin() {
 
 async function ensureEccLocalSettings({ target, dryRun, silent = false }) {
   if (isTracked(target, ".claude/settings.local.json")) throw new Error(".claude/settings.local.json is tracked. Untrack it before writing local plugin settings.");
-  await writePrivateJson(path.join(target, ".claude", "settings.local.json"), applyEccPluginSettings, {
+  await writeIgnoredClaudeSettings(target, path.join(target, ".claude", "settings.local.json"), applyEccPluginSettings, {
     dryRun,
     label: ".claude/settings.local.json",
     parentLabel: ".claude",
     silent
   });
-  await appendGitignoreLine(target, ".claude/", { dryRun, silent });
 }
 
 export async function setupEcc({ target, dryRun = false, configurePlugin = true, eccMode = "plugin", silent = false, output = null }) {

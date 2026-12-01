@@ -1,3 +1,4 @@
+import { provisionFixture as provisionProject } from "../fixtures/ecc-runtime.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -5,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanupProject } from "../../src/cleanup.mjs";
-import { provisionProject } from "../../src/setup/provision.mjs";
+
 import { updateClaudePermissions } from "../../src/setup/settings.mjs";
 import { applyOptionalSkills } from "../../src/skills.mjs";
 import { test } from "node:test";
@@ -105,7 +106,8 @@ try {
   const mcpConfigText = await fs.readFile(path.join(defaultProvisionTarget, ".mcp.json"), "utf8");
   const settingsPath = path.join(defaultProvisionTarget, ".claude", "settings.json");
   const settings = JSON.parse(await fs.readFile(settingsPath, "utf8"));
-  assert.match(mcpConfigText, /default-run-key/);
+  assert.doesNotMatch(mcpConfigText, /default-run-key/);
+  assert.match(mcpConfigText, /\$\{CONTEXT7_API_KEY\}/);
   assert.equal(settings.permissions.defaultMode, "default");
   assert.equal(settings.permissions.disableBypassPermissionsMode, "disable");
   const localSettings = JSON.parse(await fs.readFile(path.join(defaultProvisionTarget, ".claude", "settings.local.json"), "utf8"));
@@ -148,7 +150,8 @@ try {
   assert.equal(localSettingsText.includes("run-only-key"), false);
   assert.equal(localSettingsText.includes("previously-saved-key"), false);
   assert.match(localSettingsText, /do-not-persist-anthropic-token/);
-  assert.match(mcpConfigText, /run-only-key/);
+  assert.doesNotMatch(mcpConfigText, /run-only-key/);
+  assert.match(mcpConfigText, /\$\{CONTEXT7_API_KEY\}/);
   assert.equal(mcpConfigText.includes(secretSentinel), false);
   assert.equal(setupLockText.includes("run-only-key"), false);
   assert.equal(setupLockText.includes(secretSentinel), false);
@@ -178,3 +181,38 @@ try {
 }
 
 }
+
+test("all bundled MCP package invocations pin versions and legacy literals survive until exported", async t => {
+  const { generateMcp, listAvailableMcpServers, readMcpConfig } = await import("../../src/mcp.mjs");
+  const names = await listAvailableMcpServers(repoRoot);
+  const { mcpServers } = await readMcpConfig({ sourceRoot: repoRoot, mcpServers: names });
+  for (const name of names) {
+    assert.equal(mcpServers[name].command, "npx");
+    assert.match(mcpServers[name].args.find(arg => !arg.startsWith("-")), /^(?:@[a-z0-9-]+\/)?[a-z0-9-]+@\d+\.\d+\.\d+$/);
+  }
+  const target = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-mcp-migrate-"));
+  const key = "CONTEXT7_API_KEY";
+  const prior = process.env[key];
+  t.after(async () => {
+    if (prior === undefined) delete process.env[key];
+    else process.env[key] = prior;
+    await fs.rm(target, { recursive: true, force: true });
+  });
+  delete process.env[key];
+  const legacy = JSON.stringify({ mcpServers: { context7: { env: { [key]: "fixture-migration-key" } } } });
+  const file = path.join(target, ".mcp.json");
+  await fs.writeFile(file, legacy);
+  const generate = () => generateMcp({ sourceRoot: repoRoot, target, mcpServers: ["context7"], yes: true, silent: true });
+  await assert.rejects(generate, /Export the saved CONTEXT7_API_KEY/);
+  assert.equal(await fs.readFile(file, "utf8"), legacy);
+  process.env[key] = "fixture-migration-key";
+  const result = await generate();
+  assert.deepEqual(result.missingValues, []);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")).mcpServers.context7.env, {
+    [key]: "${CONTEXT7_API_KEY}", TAVILY_API_KEY: ""
+  });
+  await generateMcp({ sourceRoot: repoRoot, target, mcpServers: ["gitnexus"], yes: true, silent: true });
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")).mcpServers.gitnexus.env, {
+    CONTEXT7_API_KEY: "", TAVILY_API_KEY: ""
+  });
+});

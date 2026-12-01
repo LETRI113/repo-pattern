@@ -232,10 +232,10 @@ test("setup interaction wrappers preserve prompt contracts", async () => {
   assert.deepEqual(await chooseAttributionConfig(async () => "off", undefined, () => {}), { mode: "off" });
   assert.deepEqual(await chooseAttributionConfig(async () => "custom", async (message, options) => {
     assert.equal(message, "Custom commit attribution");
-    assert.match(options.initial, /Co-Authored-By/);
+    assert.equal(options.initial, "Existing project trailer");
     assert.equal(options.validate(""), "Required");
     return "Custom attribution";
-  }, () => {}), { mode: "custom", commit: "Custom attribution" });
+  }, () => {}, "Existing project trailer"), { mode: "custom", commit: "Custom attribution" });
   assert.deepEqual(calls.map(({ message }) => message), ["Choose MCP servers", "Step 3/6 — Optional external skills"]);
 });
 
@@ -442,7 +442,7 @@ test("setupProject persists failed retry state when provision rejects", async ()
     assert.equal(lock.setup.failedStep, "provision");
     assert.equal(lock.setup.error, failure.message);
     assert.deepEqual(lock.setup.options, setupRetryOptions({
-      action: "setup",
+      eccMode: "standalone", action: "setup",
       setupPipeline: "none",
       planTuneHooks: false,
       mcpConfig: { mcpServers: [] },
@@ -494,9 +494,7 @@ test("provisionProject rolls back failed gstack artifacts and preserves user fil
     );
     assert.equal(await fs.readFile(userFile, "utf8"), "keep me\n");
     await assert.rejects(() => fs.access(path.join(target, ".claude", "skills", "gstack")), { code: "ENOENT" });
-    const lock = JSON.parse(await fs.readFile(path.join(target, ".repo-pattern", ".repo-pattern.lock.json"), "utf8"));
-    assert.equal(lock.gstack.status, "failed");
-    assert.match(lock.gstack.error, /injected gstack checkout failure|checkout resolution/);
+    await assert.rejects(fs.access(path.join(target, ".repo-pattern", ".repo-pattern.lock.json")), { code: "ENOENT" });
   } finally {
     if (originalPath === undefined) delete process.env.PATH;
     else process.env.PATH = originalPath;
@@ -523,7 +521,7 @@ test("provision rollback rejects a symlinked snapshot destination without changi
         interactiveSetup: true,
         output: { summary() {}, audit() {}, style, warn() {} }
       }),
-      /provision snapshot source must not be a symlink/
+      /must not be a symlink \(provision snapshot source\)/
     );
     assert.equal(await fs.readFile(outside, "utf8"), "sentinel\n");
     assert.equal((await fs.lstat(path.join(target, "CLAUDE.md"))).isSymbolicLink(), true);

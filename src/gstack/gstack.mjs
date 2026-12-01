@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { appendGitignoreLine, copyRecursiveWithProgress, ensureDir, exists, isTracked, readJson, removePath, writeJson, writePrivateJson } from "../shared/fs-utils.mjs";
+import { writeIgnoredClaudeSettings, copyRecursiveWithProgress, ensureDir, exists, isTracked, readJson, removePath, writeJson } from "../shared/fs-utils.mjs";
 import { validateGstackRuntime, runRuntimeCommand } from "./gstack-runtime.mjs";
 import { GSTACK_DOCUMENT_MANIFEST, normalizeGstackDocuments, normalizeGstackRenderedDocuments, recordGstackDocuments, restoreGstackDocuments, rewriteGstackPaths, verifyGstackDocuments } from "./gstack-documents.mjs";
 import { GSTACK_UPSTREAM_MANIFEST, GSTACK_UPSTREAM_OWNER, manifestForPaths, runUpstreamLocalSetup, snapshotUpstreamTransaction, verifyUpstreamManifest } from "./gstack-upstream.mjs";
@@ -333,7 +333,7 @@ export async function resolveGstackCheckout({
   const globalValid = !upgrade && await isValidGstackCheckout(globalCheckout, { run: runCommand, commit: expectedCommit });
   if (dryRun) {
     const operation = progress?.beginOperation?.({ id: "gstack-checkout", label: globalValid ? "Copying gstack checkout" : "Downloading gstack", totalUnits: 1, weight: 3 });
-    if (!silent) console.log(`[dry-run] ${globalValid ? `copy ${globalCheckout} -> ${localCheckout}` : `git clone --single-branch --depth 1 ${GSTACK_REPOSITORY} ${localCheckout} && git -C ${localCheckout} checkout --detach ${effectiveCommit}`}`);
+    if (!silent) console.log(`[dry-run] ${globalValid ? `copy ${globalCheckout} -> ${localCheckout}` : `git clone --progress --single-branch --depth 1 --no-checkout ${GSTACK_REPOSITORY} ${localCheckout} && git -C ${localCheckout} fetch --depth 1 origin ${effectiveCommit} && git -C ${localCheckout} checkout --detach ${effectiveCommit}`}`);
     operation?.complete({ detail: "preview" });
     return {
       checkout: localCheckout,
@@ -578,14 +578,13 @@ export async function setupGstack({ target, dryRun = false, planTuneHooks = fals
 
 export async function removeEccPluginSettings({ target, dryRun = false }) {
   if (isTracked(target, ".claude/settings.local.json")) throw new Error(".claude/settings.local.json is tracked. Untrack it before writing local plugin settings.");
-  await writePrivateJson(path.join(target, ".claude", "settings.local.json"), (settings = {}) => {
+  await writeIgnoredClaudeSettings(target, path.join(target, ".claude", "settings.local.json"), (settings = {}) => {
     const enabledPlugins = { ...(settings.enabledPlugins || {}) };
     const extraKnownMarketplaces = { ...(settings.extraKnownMarketplaces || {}) };
     delete enabledPlugins["ecc@ecc"];
     delete extraKnownMarketplaces.ecc;
     return { ...settings, enabledPlugins, extraKnownMarketplaces };
   }, { dryRun, label: ".claude/settings.local.json", parentLabel: ".claude" });
-  await appendGitignoreLine(target, ".claude/", { dryRun });
 }
 
 export async function validateProjectGstack(target) {

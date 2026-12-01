@@ -1,0 +1,16 @@
+# Ownership, source verification and release changes require fork-maintainer review.
+/packages/core/fs/ @huynhkhandev-cloud
+/packages/core/transaction/ @huynhkhandev-cloud
+/packages/core/planner.ts @huynhkhandev-cloud
+/packages/core/workspace.ts @huynhkhandev-cloud
+/packages/adapters/mcp.ts @huynhkhandev-cloud
+/packages/packs/ @huynhkhandev-cloud
+/src/ecc/ @huynhkhandev-cloud
+/src/setup/commit-msg-hook.mjs @huynhkhandev-cloud
+/src/setup/provision-snapshot.mjs @huynhkhandev-cloud
+/src/shared/atomic-file.mjs @huynhkhandev-cloud
+/src/shared/mcp-catalog.mjs @huynhkhandev-cloud
+/src/mcp.mjs @huynhkhandev-cloud
+/.claude.example/hooks/ @huynhkhandev-cloud
+/.github/workflows/ @huynhkhandev-cloud
+/.github/CODEOWNERS @huynhkhandev-cloud

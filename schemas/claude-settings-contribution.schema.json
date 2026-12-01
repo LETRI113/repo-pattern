@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ask": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "defaultMode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "plan"
+          ]
+        },
+        "disableBypassPermissionsMode": {
+          "type": "string",
+          "const": "disable"
+        }
+      },
+      "required": [
+        "defaultMode"
+      ],
+      "additionalProperties": false
+    },
+    "attribution": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "pr": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "commit",
+        "pr"
+      ],
+      "additionalProperties": false
+    },
+    "hooks": {
+      "type": "object",
+      "properties": {
+        "PreToolUse": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "_repo_pattern_source": {
+                "type": "string"
+              },
+              "_repo_pattern_attribution_mode": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "on",
+                  "custom"
+                ]
+              },
+              "matcher": {
+                "type": "string"
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "command",
+                    "timeout"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "_repo_pattern_source",
+              "matcher",
+              "hooks"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "PreToolUse"
+      ],
+      "additionalProperties": false
+    },
+    "enabledPlugins": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "extraKnownMarketplaces": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "git"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              }
+            },
+            "required": [
+              "source",
+              "url",
+              "ref"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "enabledMcpjsonServers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      }
+    }
+  },
+  "additionalProperties": false
+}

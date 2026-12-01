@@ -1,44 +1,118 @@
-name: Node.js Package
+name: Publish approved npm package
 
 on:
-  release:
-    types: [created]
+  workflow_dispatch:
+    inputs:
+      confirm_package:
+        description: Exact npm package authorized for this fork
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   validate:
+    if: github.repository == 'huynhkhandev-cloud/kwork-pattern' && github.ref_type == 'tag' && github.ref_protected
     uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
 
-  publish-npm:
-    if: github.event_name == 'release'
+  build:
     needs: validate
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha512: ${{ steps.pack.outputs.sha512 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/package"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/package"
+          mv "$RUNNER_TEMP"/package/*.tgz "$RUNNER_TEMP/release.tgz"
+          digest=$(sha512sum "$RUNNER_TEMP/release.tgz" | cut -d' ' -f1)
+          printf 'sha512=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    environment: npm-release
+    outputs:
+      package_name: ${{ steps.pack.outputs.package_name }}
+      package_version: ${{ steps.pack.outputs.package_version }}
+      integrity: ${{ steps.pack.outputs.integrity }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
-
+      id-token: write
+    env:
+      AUTHORIZED_PACKAGE: ${{ vars.AUTHORIZED_NPM_PACKAGE }}
+      CONFIRMED_PACKAGE: ${{ inputs.confirm_package }}
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js for npmjs
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org/
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.4.2"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Publish to npmjs
-        run: npm publish
+      - name: Verify package authorization and signed release tag
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_GPG_PUBLIC_KEY }}
+          RELEASE_BRANCH: ${{ vars.AUTHORIZED_RELEASE_BRANCH }}
+        run: node .github/workflows/scripts/check-release-inputs.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/approved
+          merge-multiple: true
+      - name: Verify and publish approved artifact through OIDC
+        id: pack
+        env:
+          EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/approved/release.tgz"
+          [[ "$EXPECTED_SHA512" =~ ^[0-9a-f]{128}$ ]]
+          printf '%s  %s\n' "$EXPECTED_SHA512" "$tarball" | sha512sum --check -
+          tar -xOzf "$tarball" package/package.json | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const p=JSON.parse(s);if(p.name!==process.env.AUTHORIZED_PACKAGE || "v"+p.version!==process.env.RELEASE_TAG)process.exit(1)})'
+          digest=$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)
+          printf 'package_name=%s\npackage_version=%s\nintegrity=sha512-%s\n' "$AUTHORIZED_PACKAGE" "${RELEASE_TAG#v}" "$digest" >> "$GITHUB_OUTPUT"
+          sha512sum "$tarball" >> "$GITHUB_STEP_SUMMARY"
+          npm publish "$tarball" --ignore-scripts --provenance --access public
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Verify published tarball and signed provenance
+        env:
+          PUBLISHED_NAME: ${{ needs.publish.outputs.package_name }}
+          PUBLISHED_VERSION: ${{ needs.publish.outputs.package_version }}
+          PACKED_INTEGRITY: ${{ needs.publish.outputs.integrity }}
+        run: |
+          set -euo pipefail
+          export RELEASE_COMMIT
+          RELEASE_COMMIT=$(git rev-parse HEAD)
+          node .github/workflows/scripts/verify-npm-release.mjs "$(command -v npm)" | tee -a "$GITHUB_STEP_SUMMARY"

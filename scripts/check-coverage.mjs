@@ -13,16 +13,43 @@ function isScopedFile(file, projectRoot) {
   return /^src\/.*\.m?js$/.test(relative) || /^bin\/.*\.m?js$/.test(relative);
 }
 
-function rangesFor(functions, select) {
-  const ranges = new Map();
-  for (const entry of functions) {
-    const root = entry.ranges[0];
-    for (const range of entry.ranges.filter((range, index) => select(range, root, index))) {
-      const key = `${range.startOffset}:${range.endOffset}`;
-      ranges.set(key, Math.max(ranges.get(key) || 0, range.count));
+function functionCounts(functions) {
+  const counts = new Map();
+  for (const { ranges: [root] } of functions) {
+    const key = root.startOffset + ":" + root.endOffset;
+    counts.set(key, Math.max(counts.get(key) ?? 0, root.count));
+  }
+  return [...counts.values()];
+}
+
+function blockCounts(functions) {
+  const groups = new Map();
+  for (const fn of functions) {
+    if (!fn.isBlockCoverage) continue;
+    const [root, ...blocks] = fn.ranges;
+    const key = root.startOffset + ":" + root.endOffset;
+    const group = groups.get(key) ?? { reports: [], blocks: new Map() };
+    group.reports.push(fn.ranges);
+    for (const block of blocks) group.blocks.set(block.startOffset + ":" + block.endOffset, block);
+    groups.set(key, group);
+  }
+  const counts = [];
+  for (const { reports, blocks } of groups.values()) {
+    for (const block of blocks.values()) {
+      // V8 omits a block when its count equals its parent's. Across processes,
+      // resolve each observed block to its innermost containing range per report.
+      const exercised = reports.some(ranges => {
+        let inner = ranges[0];
+        for (const range of ranges) {
+          if (range.startOffset >= inner.startOffset && range.endOffset <= inner.endOffset &&
+              range.startOffset <= block.startOffset && range.endOffset >= block.endOffset) inner = range;
+        }
+        return inner.count > 0;
+      });
+      counts.push(Number(exercised));
     }
   }
-  return [...ranges.values()];
+  return counts;
 }
 
 function coveredTotal(counts) {
@@ -92,8 +119,8 @@ export async function summarizeEccCoverage({ coverageDirectory, projectRoot }) {
     files.push({
       file: path.relative(projectRoot, file).split(path.sep).join("/"),
       line: lineCounts(source, functions),
-      function: coveredTotal(rangesFor(functions, (_range, _root, index) => index === 0)),
-      branch: coveredTotal(rangesFor(functions, (_range, root, index) => index > 0 && root.isBlockCoverage === true))
+      function: coveredTotal(functionCounts(functions)),
+      branch: coveredTotal(blockCounts(functions))
     });
   }
   const aggregate = ["line", "function", "branch"].reduce((result, metric) => {

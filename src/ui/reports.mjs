@@ -72,7 +72,7 @@ export function printAudit(audit) {
     [audit.repoPattern?.runtime?.localSkills === true && !audit.hasOnlyManagedSkills, ".claude/skills does not match managed optional skills"],
     [audit.hasClaudeSkillsDir && !audit.hasOnlyManagedSkills, ".claude/skills contains unmanaged entries"],
     [audit.hasClaudeCommandsDir && !audit.hasManagedEccWorkflows, ".claude/commands present"],
-    [audit.hasClaudeHooksDir && !audit.hasOnlyGeneratedAttributionHookFile, ".claude/hooks present"],
+    [audit.hasOnlyGeneratedAttributionHookFile === false, ".claude/hooks contains unexpected files or a configured script is missing"],
     [audit.hasClaudeScriptsDir, ".claude/scripts present"],
     [audit.hasClaudeRulesDir && !audit.hasOnlyEccRulesDir, "non-ECC .claude/rules present"],
     [audit.hasClaudeEccRulesDir && !audit.hasManagedEccRules, ".claude/rules/ecc is not repo-pattern-managed"],

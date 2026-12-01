@@ -1,8 +1,9 @@
 import path from "node:path";
 import { askPassword, askText, isInteractive } from "./prompt.mjs";
+import { isMcpSecret, parseMcpPlaceholder } from "../shared/mcp-catalog.mjs";
 
-const PLACEHOLDER_RE = /^\$\{([A-Z0-9_]+)(?::-(.*))?\}$/;
-const SECRET_RE = /(API_KEY|TOKEN|SECRET|PASSWORD)$/;
+export { parseMcpPlaceholder } from "../shared/mcp-catalog.mjs";
+
 const PATH_RE = /(PROJECT_DIR|_DIR|_PATH)$/;
 const context7Key = "CONTEXT7_API_KEY";
 const tavilyKey = "TAVILY_API_KEY";
@@ -14,13 +15,6 @@ const SECRET_PLACEHOLDERS = {
   [context7Key]: "",
   [tavilyKey]: ""
 };
-
-export function parseMcpPlaceholder(value) {
-  if (typeof value !== "string") return null;
-  const match = value.match(PLACEHOLDER_RE);
-  if (!match) return null;
-  return { name: match[1], defaultValue: match[2] || "" };
-}
 
 export function validateRelativeMcpPath(value) {
   const input = String(value || "").trim();
@@ -51,7 +45,7 @@ export function mcpInputFields(mcpServers) {
       if (!placeholder) continue;
       add({
         ...placeholder,
-        kind: SECRET_RE.test(placeholder.name) ? "secret" : "text",
+        kind: isMcpSecret(placeholder.name) ? "secret" : "text",
         label: `${serverName}: ${envName}`,
         placeholder: SECRET_PLACEHOLDERS[placeholder.name],
         validate: (value) => String(value || "").trim() ? true : "Required"
@@ -73,7 +67,7 @@ export function mcpInputFields(mcpServers) {
   return inputs;
 }
 
-export async function collectMcpValues(mcpServers, { yes = false, values = {} } = {}) {
+export async function collectMcpValues(mcpServers, { yes = false, values = {}, environmentSecrets = false } = {}) {
   const inputs = mcpInputFields(mcpServers);
   const nextValues = { ...values };
 
@@ -86,7 +80,7 @@ export async function collectMcpValues(mcpServers, { yes = false, values = {} } 
   if (yes || !isInteractive()) return nextValues;
 
   for (const input of inputs) {
-    if (nextValues[input.name]) continue;
+    if (nextValues[input.name] || (environmentSecrets && input.kind === "secret")) continue;
     const initial = process.env[input.name] || input.defaultValue;
     if (input.kind === "path") {
       nextValues[input.name] = await askText(`MCP path — ${input.label}`, {

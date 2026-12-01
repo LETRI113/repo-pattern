@@ -80,7 +80,7 @@ export async function runGstackDiagnosticChecks() {
       console.log = originalLog;
       await fs.rm(previewTarget, { recursive: true, force: true });
     }
-    assert.equal(previewLines.some((line) => line.includes(previewCommit)), true);
+    assert.ok(previewLines.some(line => line.includes(`fetch --depth 1 origin ${previewCommit}`) && line.includes(`checkout --detach ${previewCommit}`)));
 
     // Value: protects=default clone promotes valid checkout and cleans staging on failure; fails_when=clone bypasses command boundary or failed checkout promoted; why_new=upstream integration overrides clone callback; seam=none
     const bin = path.join(target, "fixture-bin");

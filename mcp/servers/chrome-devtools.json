@@ -3,7 +3,7 @@
     "command": "npx",
     "args": [
       "-y",
-      "chrome-devtools-mcp@latest"
+      "chrome-devtools-mcp@1.14.0"
     ],
     "description": "Chrome DevTools debugging for frontend runtime, console, network, and performance inspection"
   }

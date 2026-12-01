@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-const cliPath = path.join(repoRoot, "bin", "repo-pattern.mjs");
+const cliPath = path.join(repoRoot, "src", "cli.mjs");
 
 function runCli(args) {
   return spawnSync(process.execPath, [cliPath, ...args], { cwd: repoRoot });

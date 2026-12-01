@@ -42,7 +42,7 @@ const source = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 if (!args.includes('--local')) process.exit(8);
 const skills = path.join(process.cwd(), '.claude/skills');
-await fs.writeFile(path.join(source, 'setup-call.json'), JSON.stringify({cwd:process.cwd(),args,home:process.env.HOME,state:process.env.GSTACK_HOME,render:process.env.GSTACK_USER_RENDER_DIR}));
+await fs.writeFile(path.join(source, 'setup-call.json'), JSON.stringify({cwd:process.cwd(),args,skipCoreutils:process.env.GSTACK_SKIP_COREUTILS,home:process.env.HOME,state:process.env.GSTACK_HOME,render:process.env.GSTACK_USER_RENDER_DIR}));
 const build = spawnSync('bun', ['run','build'], {cwd:source,stdio:'inherit'});
 if (build.status !== 0) process.exit(build.status || 1);
 for (const skill of ['autoplan','careful','freeze','guard']) {
@@ -80,7 +80,7 @@ if (process.env.FIXTURE_SETUP_FAIL === '1' || await fs.access(path.join(source, 
   const originalMkdtemp = fs.mkdtemp;
   const snapshotError = new Error("Injected snapshot creation failure");
   fs.mkdtemp = async (prefix, ...args) => {
-    if (prefix === path.join(target, ".gstack-upstream-transaction-")) throw snapshotError;
+    if (prefix === path.join(target, ".repo-pattern", "transactions", "gstack-")) throw snapshotError;
     return originalMkdtemp(prefix, ...args);
   };
   try {
@@ -100,6 +100,7 @@ if (process.env.FIXTURE_SETUP_FAIL === '1' || await fs.access(path.join(source, 
   const call = JSON.parse(await fs.readFile(callFile, "utf8"));
   assert.equal(call.cwd, target, "installer must render against the stable project path");
   for (const flag of ["--local", "--no-team", "--no-harness-auto"]) assert(call.args.includes(flag), `installer must receive ${flag}`);
+  assert.equal(call.skipCoreutils, "1", "gstack local setup must leave system packages to the administrator");
   assert.notEqual(call.home, home, "upstream HOME must be isolated");
   assert(call.home.startsWith(`${target}${path.sep}`));
   const skill = await fs.readFile(path.join(target, ".claude/skills/autoplan/SKILL.md"), "utf8");

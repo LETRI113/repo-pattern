@@ -41,8 +41,7 @@ const STACK_BUNDLES = {
     skills: ["react-patterns", "react-testing", "react-performance", "frontend-patterns", "frontend-a11y", "accessibility"]
   },
   web: {
-    commands: ["react-build.md", "react-review.md", "react-test.md"],
-    agents: ["react-build-resolver.md", "react-reviewer.md", "a11y-architect.md"],
+    agents: ["a11y-architect.md"],
     skills: ["frontend-patterns", "frontend-a11y", "accessibility"]
   },
   "react-native": {
@@ -160,8 +159,7 @@ export const CURATED_ECC_AGENTS = DEFAULT_JS_BUNDLE.agents;
 
 export function selectCuratedEntries(availableRelativePaths, curatedNames) {
   const curatedSet = new Set(curatedNames);
-  const matched = availableRelativePaths.filter((entry) => curatedSet.has(entry));
-  return matched.length > 0 ? matched : availableRelativePaths;
+  return availableRelativePaths.filter((entry) => curatedSet.has(entry));
 }
 
 export function transformStandaloneAgentsRule(content) {
@@ -238,47 +236,4 @@ export async function copySkillSources(skillSources, destinationDir, operations 
     copied.push(name);
   }
   return copied;
-}
-
-export async function assertSafeSkillDestinations(skillsDestination, skillNames) {
-  for (const name of skillNames) {
-    const dest = path.join(skillsDestination, name);
-    try {
-      const stat = await fs.lstat(dest);
-      if (stat.isSymbolicLink() || !stat.isDirectory()) {
-        throw new Error(`.claude/skills/${name} must be a regular directory.`);
-      }
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-  }
-}
-
-export async function promoteManagedSkills({ skillsDestination, skillsStage, skillsBackup, previousSkills = [], newSkills = [], rename = fs.rename }) {
-  await ensureDir(skillsDestination);
-  const managedNames = [...new Set([...previousSkills, ...newSkills])];
-  const movedSkills = [];
-  const promotedSkills = [];
-  for (const name of managedNames) {
-    const dest = path.join(skillsDestination, name);
-    if (exists(dest)) {
-      await rename(dest, path.join(skillsBackup, name));
-      movedSkills.push(name);
-    }
-  }
-  for (const name of newSkills) {
-    await rename(path.join(skillsStage, name), path.join(skillsDestination, name));
-    promotedSkills.push(name);
-  }
-  return { movedSkills, promotedSkills };
-}
-
-export async function rollbackManagedSkills({ skillsDestination, skillsBackup, movedSkills = [], promotedSkills = [] }) {
-  for (const name of promotedSkills) {
-    await fs.rm(path.join(skillsDestination, name), { recursive: true, force: true });
-  }
-  for (const name of movedSkills) {
-    const backup = path.join(skillsBackup, name);
-    if (exists(backup)) await fs.rename(backup, path.join(skillsDestination, name));
-  }
 }

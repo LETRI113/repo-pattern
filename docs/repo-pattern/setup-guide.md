@@ -61,7 +61,7 @@ node bin/repo-pattern.mjs mcp --target /path/to/project \
 
 ## Credentials
 
-Interactive setup prompts only for placeholders in the selected MCP definitions. `CONTEXT7_API_KEY` and `TAVILY_API_KEY` are stored only as server environment values in gitignored `.mcp.json`; later setup and MCP runs reuse them.
+Export `CONTEXT7_API_KEY` and `TAVILY_API_KEY` before launching Claude Code when their servers are enabled. Generated `.mcp.json` stores only the variable references. For an older workspace with saved keys, export the existing values first, then rerun setup or the MCP command to migrate the file.
 
 `ANTHROPIC_AUTH_TOKEN` stays in gitignored `.claude/settings.local.json`. It is never substituted into `.mcp.json`, setup retry state, or repo-pattern locks.
 
@@ -87,13 +87,17 @@ This hook applies only to the `Agent` tool input. It is not a general worktree-p
 
 ### Commit-message attribution protection
 
-Setup installs a local, bypassable `commit-msg` hook when the target is a Git worktree. It requires Node.js 20 or newer on `PATH` and reads the managed mode from `.claude/settings.json`:
+Select the Git hook in the wizard or pass `setup --with-commit-msg-hook` to install a local, bypassable `commit-msg` hook when the target is a Git worktree. It requires Node.js 20 or newer on `PATH` and reads the managed mode from `.claude/settings.json`:
 
 - `off` removes exact Claude co-author trailers from the message before commit.
 - `on` preserves trailers.
 - `custom` preserves trailers and keeps the configured custom attribution behavior.
 
-An existing executable `commit-msg` hook runs once before cleanup. Its arguments, environment, working directory, output, and rejection status are preserved. Unknown, modified, non-regular, symlinked, or unavailable effective hook paths are refused rather than overwritten; setup reports a warning with recovery guidance. Linked worktrees use the committing worktree's settings while sharing the effective hook when Git does so.
+In Git’s default hooks directory, an existing executable `commit-msg` hook runs once before cleanup. Its arguments, environment, working directory, output, and rejection status are preserved. Unknown, modified, non-regular, symlinked, or unavailable effective hook paths are refused rather than overwritten; setup reports a warning with recovery guidance. Worktrees with missing settings or a missing managed attribution entry skip cleanup. A malformed managed entry produces a warning. A custom `core.hooksPath` remains under its hook manager’s control.
+
+The Bash PreToolUse hook only changes inline command text. Git and PR body files supplied on the command line remain byte-for-byte intact before approval.
+
+To repair a hook installed by v1.2.7, rerun setup with `--with-commit-msg-hook`. Setup upgrades an intact managed wrapper and preserves the existing hook backup.
 
 The hook is local-only. Git does not enforce it on a server, and `git commit --no-verify` bypasses it. To recover a refused installation, inspect the effective path from `git rev-parse --git-path hooks`, restore or remove the conflicting hook through its owner, then rerun setup. Do not delete an unknown backup or wrapper as part of recovery.
 

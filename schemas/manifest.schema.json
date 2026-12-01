@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 2
+    },
+    "hosts": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "claude",
+          "codex"
+        ]
+      }
+    },
+    "instructions": {
+      "type": "string"
+    },
+    "policy": {
+      "default": "inherit",
+      "type": "string",
+      "enum": [
+        "inherit",
+        "standard",
+        "strict"
+      ]
+    },
+    "packs": {
+      "default": {
+        "skills": []
+      },
+      "type": "object",
+      "properties": {
+        "ecc": {
+          "type": "object",
+          "properties": {
+            "delivery": {
+              "type": "string",
+              "enum": [
+                "standalone",
+                "plugin"
+              ]
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]*$"
+              }
+            },
+            "rulesEnabled": {
+              "type": "boolean"
+            },
+            "allAgents": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "delivery",
+            "rules",
+            "allAgents"
+          ],
+          "additionalProperties": false
+        },
+        "gstack": {
+          "type": "boolean"
+        },
+        "skills": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "mcpServers": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      }
+    },
+    "attribution": {
+      "default": "inherit",
+      "type": "string",
+      "enum": [
+        "inherit",
+        "off"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "hosts",
+    "instructions"
+  ],
+  "additionalProperties": false
+}

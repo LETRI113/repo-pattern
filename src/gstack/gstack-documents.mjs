@@ -9,6 +9,16 @@ const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const upstream = (checkout, relative) => execFileSync("git", ["-C", checkout, "show", `HEAD:${relative}`], { maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 const comparableText = (bytes) => Buffer.from(bytes.toString("utf8").replace(/\r\n/g, "\n"));
 
+function trackedDocumentPaths(checkout) {
+  const tree = execFileSync("git", ["-C", checkout, "ls-tree", "-rz", "--full-tree", "HEAD"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const paths = new Set();
+  for (const entry of tree.split("\0")) {
+    const blob = /^100(?:644|755) blob [0-9a-f]+\t(.+\.md)$/s.exec(entry);
+    if (blob) paths.add(blob[1]);
+  }
+  return paths;
+}
+
 function shellQuote(value) {
   return `'${String(value).replaceAll("'", `'"'"'`)}'`;
 }
@@ -101,14 +111,17 @@ function markdownDestinations(line) {
 }
 
 export async function discoverGstackDocuments(checkout, seeds, { clean = false, diagnostics = null } = {}) {
-  const pending = [...seeds];
+  const tracked = trackedDocumentPaths(checkout);
+  const pending = Array.from(seeds, (seed) => seed.split(path.sep).join("/"));
   const found = new Set();
   while (pending.length) {
     const relative = pending.shift();
     if (found.has(relative) || excluded.test(relative)) continue;
+    if (!tracked.has(relative)) throw new Error(`document is not a regular file in the pinned Git tree: ${relative}`);
     const file = await safeFile(checkout, relative);
     found.add(relative);
-    const lines = (clean ? upstream(checkout, relative).toString("utf8") : await fs.readFile(file, "utf8")).split(/\r?\n/);
+    const source = clean ? upstream(checkout, relative).toString("utf8") : await fs.readFile(file, "utf8");
+    const lines = source.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, " ")).split(/\r?\n/);
     for (const [index, line] of lines.entries()) {
       // Markdown links, inline paths, and shell/prose paths share the same local resolver.
       const seen = new Set();
@@ -140,9 +153,13 @@ export async function discoverGstackDocuments(checkout, seeds, { clean = false, 
         const resolved = path.relative(checkout, candidate).split(path.sep).join("/");
         if (resolved === ".." || resolved.startsWith("../") || path.isAbsolute(resolved)) throw new Error(`${relative}:${index + 1}: document reference outside checkout: ${reference}`);
         if (excluded.test(resolved)) continue;
+        const message = `${relative}:${index + 1}: unresolved document reference ${reference}`;
+        if (!tracked.has(resolved)) {
+          if (diagnostics) { diagnostics.push(message); continue; }
+          throw new Error(message);
+        }
         try { await safeFile(checkout, resolved); }
         catch (error) {
-          const message = `${relative}:${index + 1}: unresolved document reference ${reference}`;
           if (error.code === "ENOENT" && diagnostics) { diagnostics.push(message); continue; }
           throw new Error(`${message}: ${error.message}`);
         }

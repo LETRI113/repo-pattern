@@ -11,7 +11,7 @@ import { renderDoctor, printAudit } from "../../src/ui/reports.mjs";
 import { withPromptRenderer } from "../../src/ui/prompt.mjs";
 
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-const cliPath = path.join(repoRoot, "bin", "repo-pattern.mjs");
+const cliPath = path.join(repoRoot, "src", "cli.mjs");
 
 test("CLI audit adapter owns audit rendering", async () => {
   // protects=CLI audit output callback ownership; fails_when=audit output disappears or the CLI command exits incorrectly; no_claim=interactive terminal formatting.

@@ -321,11 +321,16 @@ export async function runBypassPermissionChecks() {
     await fs.mkdir(path.join(doctorTarget, ".repo-pattern"), { recursive: true });
     await fs.writeFile(path.join(doctorTarget, ".repo-pattern", ".repo-pattern.json"), JSON.stringify({ workflow: "none", runtime: { localSkills: false, localCommands: false, localHooks: false, localScripts: false, localRules: false } }));
     const originalPath = process.env.PATH;
-    process.env.PATH = "";
-    await assert.doesNotReject(() => doctorProject(doctorTarget, { silent: true }));
-    process.env.PATH = originalPath;
     const bin = path.join(root, "bin");
     await fs.mkdir(bin);
+    const git = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+    await fs.symlink(git, path.join(bin, "git"));
+    process.env.PATH = bin;
+    try {
+      await assert.doesNotReject(() => doctorProject(doctorTarget, { silent: true }));
+    } finally {
+      process.env.PATH = originalPath;
+    }
     await fs.writeFile(path.join(bin, "claude"), "#!/bin/sh\nprintf '2.1.257\\n'\n", { mode: 0o755 });
     process.env.PATH = `${bin}:${originalPath}`;
     const originalLog = console.log;

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { installCommitMsgHook, resolveEffectiveHooks, COMMIT_MSG_MARKER, ORIGINAL_HOOK_MARKER } from "../../src/setup/commit-msg-hook.mjs";
 
@@ -26,9 +27,16 @@ test("resolves standard, relative, and spaced hooks paths", async () => {
   await fs.mkdir(relative);
   const config = await fs.readFile(path.join(root, ".git", "config"), "utf8");
   await fs.writeFile(path.join(root, ".git", "config"), `${config}[core]\n\thooksPath = hooks with spaces\n`);
+  const trackedHook = path.join(relative, "commit-msg");
+  const original = "#!/bin/sh\nexit 0\n";
+  await fs.writeFile(trackedHook, original, { mode: 0o755 });
+  execFileSync("git", ["add", "hooks with spaces/commit-msg"], { cwd: root });
   const relativeResult = await resolveEffectiveHooks({ target: root });
-  assert.equal(relativeResult.status, "ready", contract);
+  assert.equal(relativeResult.status, "conflict", contract);
   assert.equal(relativeResult.hooksDir, relative, contract);
+  assert.equal((await installCommitMsgHook({ target: root, sourceRoot: path.resolve(".") })).status, "conflict");
+  assert.equal(await fs.readFile(trackedHook, "utf8"), original);
+  assert.deepEqual(await fs.readdir(relative), ["commit-msg"]);
 });
 
 test("skips non-Git targets and refuses unproven hooks paths", async () => {
@@ -49,8 +57,8 @@ test("skips non-Git targets and refuses unproven hooks paths", async () => {
 test("dry-run does not create an absent hooks directory", async () => {
   // protects=dry-run side-effect freedom; fails_when=hooks directory or files are created; no_claim=setup transaction rollback
   const root = await fixture();
-  const hooksDir = path.join(root, ".git", "new-hooks");
-  await fs.writeFile(path.join(root, ".git", "config"), "[core]\n\thooksPath = new-hooks\n");
+  const hooksDir = path.join(root, ".git", "hooks");
+  await fs.rm(hooksDir, { recursive: true });
   const result = await installCommitMsgHook({ target: root, sourceRoot: path.resolve("."), dryRun: true });
   assert.equal(result.status, "dry-run", contract);
   await assert.rejects(() => fs.stat(hooksDir), { code: "ENOENT" }, contract);
@@ -83,6 +91,20 @@ test("preserves nonexecutable hooks and unknown backups", async () => {
   assert.equal((await installCommitMsgHook({ target: root, sourceRoot })).status, "conflict", contract);
 });
 
+test("a failed wrapper promotion keeps the existing hook and permits a retry", async (t) => {
+  const root = await fixture();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const hooks = path.join(root, ".git", "hooks");
+  const wrapper = path.join(hooks, "commit-msg");
+  const original = "#!/bin/sh\nexit 0\n";
+  await fs.writeFile(wrapper, original, { mode: 0o755 });
+  const fsOps = { ...fs, rename: async () => { throw new Error("interrupted promotion"); } };
+  await assert.rejects(installCommitMsgHook({ target: root, sourceRoot: path.resolve("."), fsOps }), /interrupted promotion/);
+  assert.equal(await fs.readFile(wrapper, "utf8"), original);
+  assert.equal((await fs.readdir(hooks)).some((name) => name.includes("repo-pattern")), false);
+  assert.equal((await installCommitMsgHook({ target: root, sourceRoot: path.resolve(".") })).status, "installed");
+});
+
 test("refuses mutated managed wrapper and backup", async () => {
   // protects=managed-pair ownership fingerprints; fails_when=marker-preserving mutation is accepted or overwritten; no_claim=recovery automation
   for (const file of ["commit-msg", "commit-msg.repo-pattern-original"]) {
@@ -95,5 +117,71 @@ test("refuses mutated managed wrapper and backup", async () => {
     const result = await installCommitMsgHook({ target: root, sourceRoot });
     assert.equal(result.status, "conflict", contract);
     assert.deepEqual(await fs.readFile(target), Buffer.concat([before, Buffer.from("mutation")]), contract);
+  }
+});
+
+test("switching an existing hook to v2 and removing it preserves the original executable", async t => {
+  const root = await fixture();
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
+  const sourceRoot = path.resolve(".");
+  const original = "#!/bin/sh\nexit 0\n";
+  const wrapper = path.join(root, ".git", "hooks", "commit-msg");
+  await fs.writeFile(wrapper, original, {mode: 0o751});
+  const install = opts => installCommitMsgHook({target: root, sourceRoot, ...opts});
+  assert.equal((await install({})).status, "installed");
+  assert.equal((await install({worktreeLock: true, dryRun: true})).status, "dry-run");
+  assert.equal((await install({worktreeLock: true})).status, "updated");
+  assert.equal((await install({worktreeLock: true, remove: true, dryRun: true})).status, "dry-run");
+  assert.equal((await install({worktreeLock: true, remove: true})).status, "removed");
+  assert.equal(await fs.readFile(wrapper, "utf8"), original);
+  if (process.platform !== "win32") assert.equal((await fs.stat(wrapper)).mode & 0o777, 0o751);
+  assert.equal((await install({worktreeLock: true, remove: true})).status, "conflict");
+});
+
+test("removal resumes only for the recorded backup after restoring the project hook", async t => {
+  for (const original of ["#!/bin/sh\nexit 0\n", ""]) {
+    const root = await fixture();
+    t.after(() => fs.rm(root, {recursive:true, force:true}));
+    const hook = path.join(root, ".git/hooks/commit-msg");
+    const backup = hook + ".repo-pattern-original";
+    const install = options => installCommitMsgHook({target:root, sourceRoot:path.resolve("."), ...options});
+    if (original) await fs.writeFile(hook, original, {mode:0o755});
+    assert.equal((await install({})).status, "installed");
+    const fsOps = {...fs, unlink: async file => {
+      if (file === backup) throw new Error("interrupted cleanup");
+      return fs.unlink(file);
+    }};
+    await assert.rejects(install({remove:true, fsOps}), /interrupted cleanup/);
+    if (original) assert.equal(await fs.readFile(hook, "utf8"), original);
+    else await assert.rejects(fs.access(hook), {code:"ENOENT"});
+    assert.equal((await install({})).status, "conflict");
+    const receipt = hook + ".repo-pattern-removing";
+    const record = await fs.readFile(receipt);
+    await fs.writeFile(receipt, "user content");
+    assert.equal((await install({remove:true})).status, "conflict");
+    assert.equal(await fs.readFile(receipt, "utf8"), "user content");
+    await fs.writeFile(receipt, record);
+    if (original) {
+      await fs.writeFile(hook, "independent edit");
+      assert.equal((await install({remove:true})).status, "conflict");
+      assert.equal(await fs.readFile(hook, "utf8"), "independent edit");
+      await fs.writeFile(hook, original);
+    }
+    await fs.rename(backup, backup + ".retained");
+    const saved = await fs.readFile(backup + ".retained");
+    await fs.writeFile(backup, saved);
+    assert.equal((await install({remove:true})).status, "conflict");
+    assert.deepEqual(await fs.readFile(backup), saved);
+    await fs.unlink(backup);
+    await fs.rename(backup + ".retained", backup);
+    assert.equal((await install({remove:true, dryRun:true})).status, "dry-run");
+    const beforeReceipt = {...fs, unlink: async file => {
+      if (file === receipt) throw new Error("receipt cleanup interrupted");
+      return fs.unlink(file);
+    }};
+    await assert.rejects(install({remove:true, fsOps:beforeReceipt}), /receipt cleanup interrupted/);
+    await assert.rejects(fs.access(backup), {code:"ENOENT"});
+    assert.equal((await install({remove:true})).status, "removed");
+    assert.deepEqual((await fs.readdir(path.dirname(hook))).filter(file => file.includes("repo-pattern")), []);
   }
 });

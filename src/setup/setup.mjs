@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { auditProject } from "../audit.mjs";
 import { printAudit, printDoctor } from "../ui/reports.mjs";
 import { detectProject } from "../project-detect.mjs";
+import { DEFAULT_ECC_MODE } from "../ecc/defaults.mjs";
 import { provisionProject } from "./provision.mjs";
 import { choosePermissionConfig, defaultMcpServers, localSettingsPromptOptions, needsLocalSettingsPrompt, retryLocalSettingsEnv, runSetupInteraction, selectEccRuleDefaults, setupInteractionData } from "../ui/setup-interaction.mjs";
 import { persistedMcpValues, readGeneratedMcpValues, listAvailableMcpServers, readMcpConfig } from "../mcp.mjs";
@@ -31,13 +32,15 @@ function safeRetryLocalSettingsEnv(localSettingsEnv = {}) {
   return retryLocalSettingsEnv(localSettingsEnv);
 }
 
-export function setupRetryOptions({ action, setupPipeline, eccMode, allAgents = false, planTuneHooks = false, mcpConfig, mcpValues = {}, ruleConfig, optionalSkills, localSettingsEnv, effortLevel = DEFAULT_EFFORT_LEVEL, attributionConfig, permissionConfig = { bypass: "deny" }, dryRun }) {
+export function setupRetryOptions({ action, setupPipeline, offline = false, eccMode, allAgents = false, planTuneHooks = false, withCommitMsgHook = false, mcpConfig, mcpValues = {}, ruleConfig, optionalSkills, localSettingsEnv, effortLevel = DEFAULT_EFFORT_LEVEL, attributionConfig, permissionConfig = { bypass: "deny" }, dryRun }) {
   return {
     action,
     setupPipeline,
-    ...(eccMode && eccMode !== "plugin" ? { eccMode } : {}),
+    ...(eccMode ? { eccMode } : {}),
+    ...(offline ? { offline: true } : {}),
     ...(allAgents ? { allAgents } : {}),
     planTuneHooks,
+    ...(withCommitMsgHook ? { withCommitMsgHook } : {}),
     mcpServers: mcpConfig.mcpServers,
     mcpValueNames: Object.keys(persistedMcpValues(mcpValues)),
     migrate: action === "migrate",
@@ -139,7 +142,7 @@ function defaultRuleConfig(setupPipeline, applyRules, detection, manualRules = [
 const defaultOutput = { summary: printSummary, audit: printAudit, doctor: printDoctor, style, warn: (...args) => console.warn(...args), log: (...args) => console.log(...args) };
 const defaultProgressAdapter = { create: createSetupProgress };
 
-export async function setupProject({ sourceRoot, target, mcpServers = [], setupPipeline = "ecc", eccMode = "plugin", allAgents = false, rules = [], planTuneHooks = false, dryRun = false, force = false, migrate = false, yes = false, applyRules = false, optionalSkills = [], output = defaultOutput, progressAdapter = defaultProgressAdapter, checkClaude = checkClaudeCode, interactionRunner = runSetupInteraction, provision = provisionProject }) {
+export async function setupProject({ sourceRoot, target, offline = false, mcpServers = [], setupPipeline = "ecc", eccMode = DEFAULT_ECC_MODE, allAgents = false, rules = [], withCommitMsgHook = false, planTuneHooks = false, dryRun = false, force = false, migrate = false, yes = false, applyRules = false, optionalSkills = [], output = defaultOutput, progressAdapter = defaultProgressAdapter, checkClaude = checkClaudeCode, interactionRunner = runSetupInteraction, provision = provisionProject }) {
   if (!SETUP_PIPELINES.includes(setupPipeline)) throw new Error(`Unknown setup pipeline: ${setupPipeline}. Available: ${SETUP_PIPELINES.join(", ")}`);
   if (planTuneHooks && !["gstack", "both"].includes(setupPipeline)) throw new Error("--with-plan-tune-hooks requires --setup-pipeline gstack or both.");
   if (yes || !isInteractive()) {
@@ -150,6 +153,7 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
     const ruleConfig = defaultRuleConfig(setupPipeline, applyRules, detection, rules);
 
     await provision({
+      offline,
       sourceRoot,
       target,
       mcpServers: mcpServers.length > 0 ? mcpServers : defaultMcpServers,
@@ -162,6 +166,7 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
       force,
       migrate,
       planTuneHooks,
+      withCommitMsgHook,
       ruleMode: ruleConfig.ruleMode,
       rules: ruleConfig.rules,
       applyRules: ruleConfig.applyRules,
@@ -187,8 +192,10 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
   const requestedMigrate = previousOptions?.migrate || migrate;
 
   let legacyBypass = false;
+  let currentCommitAttribution = "";
   try {
     const projectSettings = await readPrivateJson(path.join(target, ".claude", "settings.json"), {}, { label: ".claude/settings.json", parentLabel: ".claude" });
+    if (typeof projectSettings.attribution?.commit === "string") currentCommitAttribution = projectSettings.attribution.commit;
     legacyBypass = projectSettings.permissions?.defaultMode === "bypassPermissions";
   } catch (error) {
     if (error instanceof SyntaxError) output.warn?.(`WARN: Existing .claude/settings.json is malformed; fix it before running setup: ${error.message}`);
@@ -210,6 +217,7 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
     migrationChoice: action === "migrate" && !requestedMigrate ? "pending" : "yes",
     retryChoice: previousOptions ? "pending" : "none",
     setupPipeline: interactiveSetupPipeline(previousOptions),
+    withCommitMsgHook: withCommitMsgHook || previousOptions?.withCommitMsgHook === true,
     planTuneHooks: usesGstack(interactiveSetupPipeline(previousOptions)),
     applyRules: previousOptions?.applyRules || applyRules || usesEcc(interactiveSetupPipeline(previousOptions)),
     mcpServers: previousOptions?.mcpServers || (mcpServers.length > 0 ? mcpServers : defaultMcpServers),
@@ -222,7 +230,7 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
     permissionConfig: previousOptions?.permissionConfig || { bypass: "deny" },
     attributionConfig: previousOptions?.attributionConfig || { mode: "off" }
   };
-  const interactionData = setupInteractionData({ claudeCodeVersion, autoRules, availableMcpServers, mcpDefinitions, retryLocalSettingsEnv, promptInitialValues });
+  const interactionData = setupInteractionData({ currentCommitAttribution, claudeCodeVersion, autoRules, availableMcpServers, mcpDefinitions, retryLocalSettingsEnv, promptInitialValues });
   const { state: wizardState, controller: wizardController } = await interactionRunner(initialState, { ...interactionData, legacyBypass });
   const shouldMigrate = wizardState.migrationChoice === "no" ? false : requestedMigrate || action === "migrate";
   const permissionConfig = await choosePermissionConfig({
@@ -246,16 +254,19 @@ export async function setupProject({ sourceRoot, target, mcpServers = [], setupP
   const effortLevel = wizardState.effortLevel;
   const attributionConfig = wizardState.attributionConfig;
 
-  const retryOptions = setupRetryOptions({ action, setupPipeline: selectedSetupPipeline, eccMode: previousOptions?.eccMode || eccMode, allAgents: previousOptions?.allAgents || allAgents, planTuneHooks: selectedPlanTuneHooks, mcpConfig, mcpValues, ruleConfig, optionalSkills: selectedOptionalSkills, localSettingsEnv, effortLevel, attributionConfig, permissionConfig, dryRun });
+  const useOfflineCache = offline || (wizardState.retryChoice === "retry" && previousOptions?.offline === true);
+  const retryOptions = setupRetryOptions({ action, offline: useOfflineCache, setupPipeline: selectedSetupPipeline, eccMode: previousOptions?.eccMode || eccMode, allAgents: previousOptions?.allAgents || allAgents, planTuneHooks: selectedPlanTuneHooks, withCommitMsgHook: wizardState.withCommitMsgHook, mcpConfig, mcpValues, ruleConfig, optionalSkills: selectedOptionalSkills, localSettingsEnv, effortLevel, attributionConfig, permissionConfig, dryRun });
   await writeSetupStatus(target, { status: "running", startedAt: new Date().toISOString(), failedStep: null, error: null, options: retryOptions }, { dryRun, silent: true });
   try {
     await provision({
+      offline: useOfflineCache,
       sourceRoot,
       target,
       setupPipeline: selectedSetupPipeline,
       eccMode: previousOptions?.eccMode || eccMode,
       allAgents: previousOptions?.allAgents || allAgents,
       planTuneHooks: selectedPlanTuneHooks,
+      withCommitMsgHook: wizardState.withCommitMsgHook === true,
       mcpServers: mcpConfig.mcpServers,
       mcpValues,
       dryRun,

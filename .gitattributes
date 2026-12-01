@@ -1,0 +1,5 @@
+# Preserve shebangs and pinned fixture bytes in Windows checkouts.
+bin/repo-pattern.mjs text eol=lf
+.claude.example/hooks/* text eol=lf
+src/vendor/herdr/*.sh text eol=lf
+test/fixtures/gstack-safety/** text eol=lf

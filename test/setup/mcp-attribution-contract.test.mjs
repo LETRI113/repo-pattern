@@ -13,7 +13,7 @@ import { applyAttributionSetting, applyGeneratedAttributionHook, applyLocalSetti
 import { setupOptionsFromLock, setupProject, setupRetryOptions } from "../../src/setup/setup.mjs";
 
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-const cliPath = path.join(repoRoot, "bin", "repo-pattern.mjs");
+const cliPath = path.join(repoRoot, "src", "cli.mjs");
 
 test("MCP server selection and persistence preserve offline workspace contracts", async () => {
   // protects=MCP server discovery, grouping, deduplication, validation, generated files, defaults, and lock persistence; fails_when=available servers, selected order, generated settings, or rejected paths change; no_claim=live MCP server execution, credentials, or network access.
@@ -26,7 +26,7 @@ test("MCP server selection and persistence preserve offline workspace contracts"
   assert.deepEqual(groupedWithExtraServer.slice(-2), [{ group: true, label: "Other servers" }, { value: "future-server", hint: "future-server" }]);
   assert.deepEqual(DEFAULT_MCP_SERVERS, ["context7", "tavily", "gitnexus"]);
   const valueServers = { context7: { env: { CONTEXT7_API_KEY: "${CONTEXT7_API_KEY}" } }, unexpected: { env: { ANTHROPIC_AUTH_TOKEN: "${ANTHROPIC_AUTH_TOKEN}" } } };
-  assert.deepEqual(applyMcpValues(valueServers, { CONTEXT7_API_KEY: "redacted-key", ANTHROPIC_AUTH_TOKEN: "must-not-apply" }).context7.env, { CONTEXT7_API_KEY: "redacted-key" });
+  assert.deepEqual(applyMcpValues(valueServers, { CONTEXT7_API_KEY: "redacted-key", ANTHROPIC_AUTH_TOKEN: "must-not-apply" }).context7.env, { CONTEXT7_API_KEY: "${CONTEXT7_API_KEY}" });
   assert.equal(applyMcpValues(valueServers, { ANTHROPIC_AUTH_TOKEN: "must-not-apply" }).unexpected.env.ANTHROPIC_AUTH_TOKEN, "${ANTHROPIC_AUTH_TOKEN}");
   assert.deepEqual(persistedMcpValues({ CONTEXT7_API_KEY: "context7-key", TAVILY_API_KEY: "tavily-key", ANTHROPIC_AUTH_TOKEN: "must-not-persist", OTHER_API_KEY: "other-key" }), { CONTEXT7_API_KEY: "context7-key", TAVILY_API_KEY: "tavily-key" });
   assert.deepEqual(withoutPersistedMcpValues({ CONTEXT7_API_KEY: "context7-key", OTHER_API_KEY: "other-key" }), { OTHER_API_KEY: "other-key" });
@@ -57,7 +57,7 @@ test("MCP server selection and persistence preserve offline workspace contracts"
   const { enabledServers, mcpServers } = await readMcpConfig({ sourceRoot: repoRoot, mcpServers: selected });
   assert.deepEqual(enabledServers, ["shadcn-studio", "context7"]);
   assert.deepEqual(Object.keys(mcpServers), ["shadcn-studio", "context7"]);
-  assert.deepEqual(mcpServers["shadcn-studio"], { command: "npx", args: ["-y", "shadcn-studio-mcp"], description: "shadcn/ui Studio component design and generation" });
+  assert.deepEqual(mcpServers["shadcn-studio"], { command: "npx", args: ["-y", "shadcn-studio-mcp@1.1.0"], description: "shadcn/ui Studio component design and generation" });
   await assert.rejects(() => readMcpConfig({ sourceRoot: repoRoot, mcpServers: ["nope"] }), /Unknown MCP server\(s\): nope\. Available:/);
 
   const generatedValuesTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-generated-mcp-values-"));
@@ -230,7 +230,7 @@ test("MCP retry options remove transient secrets and reject legacy profiles", ()
 });
 
 test("generated attribution hook executes as an integration boundary", async () => {
-  // protects=executable generated-attribution hook input/output and file rewriting; fails_when=the copied hook is not executable, does not remove generated lines, or returns malformed PreToolUse output; no_claim=live Claude Code hook dispatch.
+  // protects=executable generated-attribution hook input/output and preservation of file arguments; fails_when=the copied hook is not executable, does not remove generated lines, or returns malformed PreToolUse output; no_claim=live Claude Code hook dispatch.
   const hook = path.join(repoRoot, ".claude.example", "hooks", "remove-generated-attribution.mjs");
   const project = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-attribution-hook-"));
   const runHook = (input) => spawnSync(process.execPath, [hook], {
@@ -251,42 +251,22 @@ test("generated attribution hook executes as an integration boundary", async () 
       ["title Generated with Claude Code", "title Generated with Claude Code"],
       ["Co-Authored-By: Custom <custom@example.com>", "Co-Authored-By: Custom <custom@example.com>"]
     ]) {
-      const result = runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+      const result = runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command, timeout: 1234, description: "fixture" } }));
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.stdout, expected === command ? "" : `${JSON.stringify({ permissionDecision: "allow", updatedInput: { command: expected } })}\n`);
+      assert.equal(result.stdout, expected === command ? "" : `${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: expected, timeout: 1234, description: "fixture" } } })}\n`);
     }
 
     const body = path.join(project, "body.md");
-    const outsideBody = path.join(project, "outside-body.md");
-    await fs.writeFile(outsideBody, "Summary\n🤖 Generated with Claude Code\n", "utf8");
-    await fs.symlink(outsideBody, body);
-    assert.deepEqual(JSON.parse(runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: `gh pr create --body-file ${body}` } })).stdout), { permissionDecision: "deny", reason: `Cannot remove generated attribution from referenced file: ${body}` });
-    assert.equal(await fs.readFile(outsideBody, "utf8"), "Summary\n🤖 Generated with Claude Code\n");
-    await fs.rm(body);
-    await fs.writeFile(body, "Summary\n\n🤖 Generated with Claude Code\n", "utf8");
-    const bodyCommand = `gh pr create --body-file ${body}`;
-    assert.equal(runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: bodyCommand } })).stdout, "");
-    assert.equal(await fs.readFile(body, "utf8"), "Summary\n\n");
-    await fs.writeFile(body, "Summary\n🤖 Generated with Claude Code\n", "utf8");
-    assert.equal(runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: "gh pr create --body-file ~/body.md" } })).stdout, "");
-    assert.equal(await fs.readFile(body, "utf8"), "Summary\n");
-
-    const mr = path.join(project, "mr.md");
-    await fs.writeFile(mr, "Summary\n🤖 Generated with Claude Code\n", "utf8");
-    assert.equal(runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: `glab mr create --description-file ${mr}` } })).stdout, "");
-    assert.equal(await fs.readFile(mr, "utf8"), "Summary\n");
-
-    const commit = path.join(project, "commit.txt");
-    await fs.writeFile(commit, "Subject\n\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>\n", "utf8");
-    for (const option of ["-F", "--file="]) {
-      const command = `git commit ${option}${option === "-F" ? ` ${commit}` : commit}`;
-      assert.equal(runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command } })).stdout, "");
-      assert.equal(await fs.readFile(commit, "utf8"), "Subject\n\n");
-      await fs.writeFile(commit, "Subject\n\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>\n", "utf8");
+    const original = "Subject\nCo-Authored-By: Claude <noreply@anthropic.com>\n";
+    await fs.writeFile(body, original);
+    const symlink = path.join(project, "body-link");
+    await fs.symlink(body, symlink);
+    for (const command of ["gh pr create --body-file ~/body.md", "glab mr create --description-file body-link", "git commit -F body.md", "git commit --file=body-link"]) {
+      const result = runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "");
+      assert.equal(await fs.readFile(body, "utf8"), original);
     }
-
-    await fs.writeFile(body, `${"x".repeat(1024 * 1024)}\n🤖 Generated with Claude Code\n`, "utf8");
-    assert.deepEqual(JSON.parse(runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: bodyCommand } })).stdout), { permissionDecision: "deny", reason: `Cannot remove generated attribution from referenced file: ${body}` });
     await writeMode("on");
     const generated = "title\n🤖 Generated with Claude Code\n";
     assert.equal(runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: generated } })).stdout, "");

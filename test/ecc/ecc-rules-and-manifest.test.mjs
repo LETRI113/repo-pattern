@@ -1,3 +1,4 @@
+import { applyFixtureRules as applyEccRules } from "../fixtures/ecc-runtime.mjs";
 import "../fixtures/offline-guard.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -6,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { auditProject } from "../../src/audit.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
-import { applyEccRules, buildAgentManifest, clearEccRules, validateAgentManifest } from "../../src/ecc/rules.mjs";
+import { buildAgentManifest, clearEccRules, validateAgentManifest } from "../../src/ecc/rules.mjs";
 import { explainRules } from "../../src/ecc/ecc-rules.mjs";
 import { test } from "node:test";
 
@@ -182,7 +183,7 @@ try {
   await assert.rejects(() => fs.access(path.join(pythonRulesTarget, ".claude", "skills", "ecc")), { code: "ENOENT" });
   await doctorProject(pythonRulesTarget);
   await fs.writeFile(path.join(pythonRulesTarget, ".claude", "agents", "extra.md"), "extra", "utf8");
-  await assert.rejects(() => doctorProject(pythonRulesTarget), /Doctor failed/);
+  await doctorProject(pythonRulesTarget);
   await fs.rm(path.join(pythonRulesTarget, ".claude", "agents", "extra.md"));
   await fs.writeFile(path.join(pythonRulesTarget, ".claude", "agents", "nested", "agent.md"), "changed", "utf8");
   await assert.rejects(() => doctorProject(pythonRulesTarget), /Doctor failed/);

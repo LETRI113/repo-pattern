@@ -8,7 +8,9 @@ import { cleanupProject } from "./cleanup.mjs";
 import { generateMcp, listAvailableMcpServers, readGeneratedMcpValues } from "./mcp.mjs";
 import { doctorProject } from "./doctor.mjs";
 import { GSTACK_UPSTREAM_COMMIT, setupGstack, validateProjectGstack } from "./gstack/gstack.mjs";
-import { readJson } from "./shared/fs-utils.mjs";
+import { invalidEccRules } from "./ecc/ecc-rule-registry.mjs";
+import { DEFAULT_ECC_MODE } from "./ecc/defaults.mjs";
+import { readJson, readRepoConfig, readRepoLock } from "./shared/fs-utils.mjs";
 import { applyEccRules } from "./ecc/rules.mjs";
 import { printSummary } from "./ui/prompt.mjs";
 import { setupProject } from "./setup/setup.mjs";
@@ -64,8 +66,17 @@ async function parseArgs(argv) {
     else if (arg === "--setup-pipeline") options.setupPipeline = requiredOptionValue(rest, i++, arg);
     else if (arg === "--ecc-mode") options.eccMode = requiredOptionValue(rest, i++, arg);
     else if (arg === "--all-agents") options.allAgents = true;
-    else if (arg === "--rules") options.rules.push(...requiredOptionValue(rest, i++, arg).split(",").map((value) => value.trim()).filter(Boolean));
+    else if (arg === "--rules") {
+      const names = requiredOptionValue(rest, i++, arg).split(",").map(value => value.trim());
+      if (names.includes("")) {
+        console.error("--rules requires a non-empty pack name in each comma-separated position.");
+        process.exit(2);
+      }
+      options.rules.push(...names);
+    }
+    else if (arg === "--with-commit-msg-hook") options.withCommitMsgHook = true;
     else if (arg === "--with-plan-tune-hooks") options.planTuneHooks = true;
+    else if (arg === "--offline") options.offline = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--force") options.force = true;
     else if (arg === "--migrate") options.migrate = true;
@@ -79,6 +90,15 @@ async function parseArgs(argv) {
       console.error(`Unknown argument: ${arg}`);
       process.exit(2);
     }
+  }
+
+  if (options.withCommitMsgHook && options.command !== "setup") {
+    console.error("--with-commit-msg-hook requires setup.");
+    process.exit(2);
+  }
+  if (options.offline && !["setup", "rules"].includes(options.command)) {
+    console.error("--offline is supported by setup and rules.");
+    process.exit(2);
   }
 
   if (options.verbose && options.command !== "doctor") {
@@ -101,6 +121,11 @@ async function parseArgs(argv) {
     process.exit(2);
   }
 
+  const invalidRules = invalidEccRules(options.rules);
+  if (invalidRules.length) {
+    console.error(`Unknown ECC rule pack(s): ${invalidRules.join(", ")}`);
+    process.exit(2);
+  }
   options.mcpServers = [...new Set(options.mcpServers)];
 
   const invalidSkills = invalidOptionalSkills(options.optionalSkills);
@@ -127,6 +152,16 @@ async function parseArgs(argv) {
 
 function help() {
   console.log(`repo-pattern — minimal Claude Code setup
+
+Manifest commands:
+  repo-pattern install-git-hook | remove-git-hook [--dry-run]
+  repo-pattern setup --host claude,codex [--dry-run] [--yes]
+  repo-pattern doctor --probe-hosts [--json]  # detect local CLI versions in a manifest workspace
+  repo-pattern init [--host claude,codex] [--target <dir>] [--yes]
+  repo-pattern plan | apply | doctor | update [pack] | recover | migrate | uninstall
+  prepare-gstack               Build the selected gstack runtime before applying
+  --json --offline --dry-run --on-conflict=fail|ask|backup
+  apply prompts per conflict in a terminal. Select keep, replace with backup, or inspect the changed line range.
 
 Usage:
   repo-pattern help
@@ -164,12 +199,14 @@ Options:
   --ecc-mode <standalone|plugin>  ECC mode. Default: standalone (stack-matched rules, commands, skills, agents; no ecc@ecc plugin bloat)
   --rules <a,b>                   Manually select ECC rule packs (also selects matching commands, skills, agents)
   --all-agents                    Sync all upstream ECC agents instead of stack-matched roster
+  --with-commit-msg-hook          Install the optional Git commit-message attribution hook
   --with-plan-tune-hooks          Add gstack PreToolUse/PostToolUse hooks to .claude/settings.json
                                   Requires --setup-pipeline gstack or both. Default: not installed
 
 Setup UI:
   setup uses ↑/↓ to move, Space to toggle MCP/rules choices, Enter to confirm, Esc/Ctrl+C to cancel
   --verbose                     Show successful doctor checks
+  --offline      Use a verified local ECC cache (setup, rules)
   --dry-run      Print actions without writing
   --migrate      Take over legacy/local Claude runtime surfaces
   --force        Reapply setup over repo-pattern-managed state
@@ -197,13 +234,13 @@ async function main() {
         break;
       }
       case "setup":
-        await setupProject({ sourceRoot, ...options, eccMode: options.eccMode || "standalone" });
+        await setupProject({ sourceRoot, ...options, eccMode: options.eccMode || DEFAULT_ECC_MODE });
         break;
       case "upgrade-gstack": {
         const current = await validateProjectGstack(options.target);
         if (!current.checkoutValid || !current.stateValid) throw new Error("A repo-pattern-managed gstack installation is required before upgrading.");
         const settings = await readJson(path.join(options.target, ".claude", "settings.json"), {});
-        const planTuneHooks = Object.values(settings.hooks || {}).some((entries) => entries.some((entry) => entry._gstack_source === "repo-pattern-plan-tune"));
+        const planTuneHooks = Object.values(settings.hooks || {}).some((entries) => Array.isArray(entries) && entries.some((entry) => entry?._gstack_source === "repo-pattern-plan-tune"));
         const result = await setupGstack({ target: options.target, upgrade: true, dryRun: options.dryRun, planTuneHooks, expectedCommit: GSTACK_UPSTREAM_COMMIT });
         if (result.status === "failed") throw new Error([result.error, ...(result.rollbackErrors || []), ...(result.recoverySnapshot ? [`Recovery snapshot retained at: ${result.recoverySnapshot}`] : [])].join("\n"));
         break;
@@ -215,11 +252,16 @@ async function main() {
         await generateMcp({ sourceRoot, target: options.target, mcpServers: options.mcpServers.length > 0 ? options.mcpServers : DEFAULT_MCP_SERVERS, mcpValues: await readGeneratedMcpValues(options.target), yes: options.yes, dryRun: options.dryRun, output: { summary: printSummary, warn: console.warn } });
         break;
       case "rules": {
-        const existingConfig = await readJson(path.join(options.target, ".repo-pattern", ".repo-pattern.json"), {});
-        const eccMode = options.eccMode || existingConfig.ecc?.installMode || "standalone";
+        const existingConfig = await readRepoConfig(options.target, {});
+        const existingLock = await readRepoLock(options.target, {});
+        const currentMode = existingConfig.ecc?.installMode ?? existingLock.ecc?.installMode;
+        if (options.eccMode && options.eccMode !== (currentMode || DEFAULT_ECC_MODE)) {
+          throw new Error("Change ECC mode with repo-pattern setup --ecc-mode so plugin settings and files are updated together.");
+        }
+        const eccMode = currentMode || DEFAULT_ECC_MODE;
         const ruleMode = options.rules.length > 0 ? "manual" : "auto";
         const rules = options.rules.length > 0 ? [...new Set(["common", ...options.rules])] : null;
-        await applyEccRules({ target: options.target, ruleMode, rules, eccMode, allAgents: options.allAgents, sourceRoot, dryRun: options.dryRun, output: { summary: printSummary } });
+        await applyEccRules({ target: options.target, offline: options.offline, ruleMode, rules, eccMode, allAgents: options.allAgents, sourceRoot, dryRun: options.dryRun, output: { summary: printSummary } });
         break;
       }
       case "doctor":
@@ -236,4 +278,4 @@ async function main() {
   }
 }
 
-main();
+await main();
