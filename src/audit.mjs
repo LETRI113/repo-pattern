@@ -84,9 +84,10 @@ export async function auditProject(target, { output = null, silent = false } = {
   const skillsRoot = path.join(target, ".claude", "skills");
   const actualSkillDirs = await listDirNames(skillsRoot);
   const managedEccSkills = Array.isArray(lock.ecc?.appliedSkills) ? lock.ecc.appliedSkills : [];
+  const managedSkillDirs = [...new Set([...expectedOptionalSkillDirs(repoPattern?.optionalSkills || []), ...managedEccSkills])];
+  const missingManagedSkillDirs = managedSkillDirs.filter((name) => !actualSkillDirs.includes(name));
   const expectedSkillDirs = [
-    ...expectedOptionalSkillDirs(repoPattern?.optionalSkills || []),
-    ...managedEccSkills,
+    ...managedSkillDirs,
     ...(gstack?.wrappers || []).map((wrapper) => path.relative(skillsRoot, path.join(target, wrapper)).split(path.sep)[0]),
     ...(usesGstack ? ["gstack"] : [])
   ].sort();
@@ -116,9 +117,11 @@ export async function auditProject(target, { output = null, silent = false } = {
     hasClaudeSkillsDir: exists(path.join(target, ".claude", "skills")),
     actualSkillDirs,
     expectedSkillDirs,
+    missingManagedSkillDirs,
     hasOnlyManagedSkills,
     hasClaudeCommandsDir: exists(path.join(target, ".claude", "commands")),
     hasManagedEccWorkflows,
+    allowsProjectCommands: repoPattern?.mode === "target",
     hasClaudeWorkflowRule: exists(path.join(target, ".claude", "rules", "workflow.md")),
     hasClaudeHooksDir: exists(path.join(target, ".claude", "hooks")),
     hasOnlyGeneratedAttributionHookFile: await hasOnlyGeneratedAttributionHookFile(target),
@@ -142,7 +145,7 @@ export async function auditProject(target, { output = null, silent = false } = {
   const legacy = (
     (result.hasSettingsHooks && !usesGstack && !result.hasOnlyGeneratedAttributionHooks && !result.hasRepoPatternJson) ||
     (result.hasClaudeSkillsDir && !repoPattern && !allowSourceSkills) ||
-    (result.hasClaudeCommandsDir && !result.hasManagedEccWorkflows) ||
+    (result.hasClaudeCommandsDir && !result.hasManagedEccWorkflows && !result.allowsProjectCommands) ||
     (result.hasClaudeHooksDir && !result.hasOnlyGeneratedAttributionHookFile) ||
     result.hasClaudeScriptsDir ||
     (result.hasClaudeRulesDir && (repoPattern

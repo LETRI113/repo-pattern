@@ -210,6 +210,7 @@ async function snapshotProvisionState(target, { dryRun = false } = {}) {
   }));
   const snapshotRoot = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-provision-transaction-"));
   const directories = [
+    { path: path.join(target, ".claude", "commands"), snapshot: path.join(snapshotRoot, "commands") },
     { path: path.join(target, ".claude", "agents"), snapshot: path.join(snapshotRoot, "agents") },
     { path: path.join(target, ".claude", "rules", "ecc"), snapshot: path.join(snapshotRoot, "ecc-rules") },
     { path: path.join(target, ".claude", "hooks"), snapshot: path.join(snapshotRoot, "hooks") },
@@ -317,7 +318,7 @@ export async function provisionProject({ sourceRoot, target, setupPipeline = "ec
       });
 
     } else {
-      backupRoot = await backupPaths(target, ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules/workflow.md", ".claude/settings.json", ".claude/rules", ".claude/agents", ".claude/skills", ".claude/commands", ".claude/hooks", ".claude/scripts", ".repo-pattern/.repo-pattern.json", ".repo-pattern/.repo-pattern.lock.json"], { dryRun, progress, silent: interactiveSetup });
+      backupRoot = await backupPaths(target, ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/settings.json", ".claude/rules", ".claude/agents", ".claude/skills", ".claude/commands", ".claude/hooks", ".claude/scripts", ".repo-pattern/.repo-pattern.json", ".repo-pattern/.repo-pattern.lock.json"], { dryRun, progress, silent: interactiveSetup });
     }
 
     const workspace = progress?.beginOperation?.({ id: "workspace", label: "Generating workspace", totalUnits: 5, unitLabel: "items", weight: 2 });

@@ -85,6 +85,12 @@ This hook applies only to the `Agent` tool input. It is not a general worktree-p
 6. Applies the selected ECC/gstack pipeline, rules, and optional skills.
 7. Runs `doctor` after successful setup.
 
+Every full setup refreshes `.claude/CLAUDE.md` and `.claude/rules/workflow.md` from the packaged templates. The workflow rule defines how to scope, delegate and verify work. Standalone ECC rules refer to it for those decisions. Put project-specific instructions in the root `CLAUDE.md`, which setup preserves. To refresh the base workflow in an existing installation, rerun full setup with that project's selections.
+
+ECC records a SHA-256 manifest of the installed rule files. On an older setup, run `repo-pattern rules` with the same rule selection (including any manual `--rules` packs) to create the manifest. `doctor` checks file contents and detects missing or extra files. Changing rule packs also updates the managed Python guidance in `.claude/CLAUDE.md`.
+
+To change between standalone and plugin, use full setup with your existing selections so the plugin settings and project-local workflows change together. The switch to plugin removes the commands and skills listed in the standalone lock. Standalone setup reports a conflict if an incoming command or skill shares a name with one owned by the project.
+
 ### Commit-message attribution protection
 
 Setup installs a local, bypassable `commit-msg` hook when the target is a Git worktree. It requires Node.js 20 or newer on `PATH` and reads the managed mode from `.claude/settings.json`:

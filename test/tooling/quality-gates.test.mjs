@@ -9,7 +9,7 @@ import { checkModuleLimits } from "../../scripts/check-module-limits.mjs";
 let fixtureFunctionId = 0;
 
 function functionRange(startOffset, endOffset, count, blocks = []) {
-  return { functionName: `fixture-${fixtureFunctionId++}`, ranges: [{ startOffset, endOffset, count, isBlockCoverage: blocks.length > 0 }, ...blocks] };
+  return { functionName: `fixture-${fixtureFunctionId++}`, isBlockCoverage: blocks.length > 0, ranges: [{ startOffset, endOffset, count }, ...blocks] };
 }
 
 async function coverageFixture(name, functions, { spaced = false, extraScoped = false } = {}) {
@@ -38,7 +38,7 @@ async function runQualityGateChecks() {
   await checkModuleLimits();
   const passing = await coverageFixture("passing", [
     functionRange(0, 3, 1), functionRange(4, 7, 1), functionRange(8, 13, 1), functionRange(14, 18, 1),
-    functionRange(19, 23, 0, [{ startOffset: 19, endOffset: 22, count: 1, isBlockCoverage: true }])
+    functionRange(19, 23, 0, [{ startOffset: 19, endOffset: 22, count: 1 }])
   ]);
   try {
     await checkEccCoverage({ coverageDirectory: passing.coverage, projectRoot: passing.root, report: false });
@@ -50,12 +50,24 @@ async function runQualityGateChecks() {
   ], /function/);
   await rejectsCoverage("branch", [
     functionRange(0, 23, 1, [
-      { startOffset: 0, endOffset: 3, count: 1, isBlockCoverage: true },
-      { startOffset: 4, endOffset: 7, count: 1, isBlockCoverage: true },
-      { startOffset: 8, endOffset: 13, count: 1, isBlockCoverage: true },
-      { startOffset: 14, endOffset: 18, count: 0, isBlockCoverage: true }
+      { startOffset: 0, endOffset: 3, count: 1 },
+      { startOffset: 4, endOffset: 7, count: 1 },
+      { startOffset: 8, endOffset: 13, count: 1 },
+      { startOffset: 14, endOffset: 18, count: 0 }
     ])
   ], /branch/);
+  const complementary = await coverageFixture("workers", [
+    functionRange(0, 23, 2, [{ startOffset: 8, endOffset: 13, count: 0 }])
+  ]);
+  try {
+    // V8 omits a child range when its count matches its parent's count in this worker.
+    const secondRun = { functionName: "worker", isBlockCoverage: true, ranges: [{ startOffset: 0, endOffset: 23, count: 1 }] };
+    await fs.writeFile(path.join(complementary.coverage, "second.json"), v8Fixture(complementary.file, [secondRun]));
+    const { aggregate } = await checkEccCoverage({ coverageDirectory: complementary.coverage, projectRoot: complementary.root, report: false });
+    assert.deepEqual(aggregate.branch, { covered: 1, total: 1 });
+  } finally {
+    await fs.rm(complementary.root, { recursive: true, force: true });
+  }
   const missing = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-coverage-missing-"));
   try {
     await assert.rejects(() => checkEccCoverage({ coverageDirectory: missing, projectRoot: missing }), /no scoped V8 report/);

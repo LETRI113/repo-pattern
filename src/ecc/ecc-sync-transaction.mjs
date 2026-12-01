@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { backupPaths, copyRecursive, ensureDir, ensureRepoPatternGitignore, exists, repoConfigPath, repoLockPath, writeJson } from "../shared/fs-utils.mjs";
-import { buildAgentManifest, inspectRegularTree } from "./ecc-agent-manifest.mjs";
+import { buildFileManifest, inspectRegularTree } from "./ecc-agent-manifest.mjs";
 import { ECC_REPO_URL, assertEccSourceMatchesHead, validateEccAgentSource } from "./ecc-source.mjs";
 import { assertSafeSkillDestinations, selectEccWorkflowBundle, collectStandaloneCommandSources, collectStandaloneSkillSources, copyCommandSources, copySkillSources, promoteManagedSkills, rollbackManagedSkills, selectCuratedEntries, transformStandaloneRule } from "./ecc-workflows.mjs";
 
@@ -37,8 +37,8 @@ async function validateRuleSource(sourceRulesRoot, selectedRules) {
       throw error;
     }
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`ECC rule pack must be a directory: ${rule}`);
-    await inspectRegularTree(source, { label: `ECC rule pack ${rule}` });
-    sources.push({ rule, source });
+    const files = await inspectRegularTree(source, { label: `ECC rule pack ${rule}`, requireNonEmpty: true });
+    sources.push({ rule, source, files });
   }
   return sources;
 }
@@ -65,11 +65,7 @@ async function assertSafeTransactionParents(target, claudeDir, rulesDir) {
   await assertSafeDirectory(path.join(target, ".repo-pattern", "backups"), ".repo-pattern/backups");
 }
 
-async function copyAgentTree(source, stage, operations, onProgress = null, { requireNonEmpty = false, allowedRelativePaths = null } = {}) {
-  const allFiles = await inspectRegularTree(source, { requireNonEmpty });
-  const sourceFiles = allowedRelativePaths
-    ? allFiles.filter((file) => allowedRelativePaths.has(path.relative(source, file).split(path.sep).join("/")))
-    : allFiles;
+async function copyFiles(source, sourceFiles, stage, operations, onProgress) {
   await ensureDir(stage);
   let completed = 0;
   for (const file of sourceFiles) {
@@ -90,11 +86,17 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, d
   const skillsDestination = path.join(claudeDir, "skills");
   const workflowRuleDestination = path.join(rulesDir, "workflow.md");
   const isStandalone = eccMode === "standalone";
+  const previouslyManaged = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache";
+  const previousCommands = new Set(previouslyManaged ? lock.ecc.appliedCommands || [] : []);
+  const previousAppliedSkills = previouslyManaged ? lock.ecc.appliedSkills || [] : [];
   if (dryRun) {
     const operation = progress?.beginOperation?.({ id: "ecc-sync", label: isStandalone ? "Staging ECC rules, workflows, skills, and agents" : "Staging ECC rules and agents", totalUnits: 1, unitLabel: "items", weight: 3 });
     if (!silent) console.log(`[dry-run] stage and atomically replace ${rulesDestination}${isStandalone ? `, ${agentsDestination}, ${commandsDestination}, and ${skillsDestination}` : ` and ${agentsDestination}`} from ${eccCache}`);
+    if (!silent && !isStandalone && previouslyManaged) {
+      console.log(`[dry-run] retire ${previousCommands.size} standalone commands and ${previousAppliedSkills.length} skills listed in the ECC lock`);
+    }
     operation?.complete({ detail: "preview" });
-    await backupPaths(target, [".claude/rules/ecc", ...(isStandalone ? [".claude/commands", ".claude/rules/workflow.md"] : [])], {
+    await backupPaths(target, [".claude/rules/ecc", ...(isStandalone || previouslyManaged ? [".claude/commands"] : []), ...(isStandalone ? [".claude/rules/workflow.md"] : [])], {
       dryRun,
       progress,
       progressId: "ecc-backup",
@@ -104,17 +106,16 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, d
     });
     return { manifest: [], revision: "dry-run", appliedCommands: [], appliedSkills: [] };
   }
-  const { agentsRoot, revision } = await validateEccAgentSource(eccCache);
+  const { agentsRoot, revision, agentFiles: rawAgentFiles } = await validateEccAgentSource(eccCache);
   const ruleSources = await validateRuleSource(path.join(eccCache, "rules"), selectedRules);
   const stackBundle = isStandalone ? selectEccWorkflowBundle(selectedRules, { domains }) : null;
-  const rawAgentFiles = await inspectRegularTree(agentsRoot, { requireNonEmpty: true });
   const rawAgentRelatives = rawAgentFiles.map((file) => path.relative(agentsRoot, file).split(path.sep).join("/"));
   const selectedAgentRelatives = isStandalone && !allAgents ? selectCuratedEntries(rawAgentRelatives, stackBundle.agents) : rawAgentRelatives;
-  const agentFiles = rawAgentFiles.filter((file) => selectedAgentRelatives.includes(path.relative(agentsRoot, file).split(path.sep).join("/")));
+  const selectedAgentSet = new Set(selectedAgentRelatives);
+  const agentFiles = rawAgentFiles.filter((file) => selectedAgentSet.has(path.relative(agentsRoot, file).split(path.sep).join("/")));
   const commandSources = isStandalone ? await collectStandaloneCommandSources(eccCache, stackBundle.commands) : [];
   const skillSources = isStandalone ? await collectStandaloneSkillSources(eccCache, stackBundle.skills) : [];
-  const ruleFiles = (await Promise.all(ruleSources.map(async ({ source }) => inspectRegularTree(source)))).flat();
-  const totalFiles = agentFiles.length + ruleFiles.length + commandSources.length;
+  const totalFiles = ruleSources.reduce((total, pack) => total + pack.files.length, agentFiles.length + commandSources.length);
   const operation = progress?.beginOperation?.({ id: "ecc-sync", label: isStandalone ? "Staging ECC rules, workflows, skills, and agents" : "Staging ECC rules and agents", totalUnits: totalFiles + 4, unitLabel: "files", weight: 3 });
   let completed = 0;
   assertEccSourceMatchesHead(eccCache);
@@ -124,10 +125,10 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, d
   await assertSafeTransactionParents(target, claudeDir, rulesDir);
   await assertDestinationDirectory(rulesDestination, ".claude/rules/ecc");
   await assertDestinationDirectory(agentsDestination, ".claude/agents");
-  if (isStandalone) {
+  if (isStandalone || previouslyManaged) {
     await assertDestinationDirectory(commandsDestination, ".claude/commands");
     await assertDestinationDirectory(skillsDestination, ".claude/skills");
-    await assertSafeSkillDestinations(skillsDestination, [...new Set([...(lock.ecc?.appliedSkills || []), ...skillSources.map((s) => s.name)])]);
+    await assertSafeSkillDestinations(skillsDestination, previousAppliedSkills, skillSources.map(({ name }) => name));
   }
   const rulesBackup = path.join(rulesDir, `.ecc-backup-${process.pid}-${Date.now()}`);
   const agentsBackup = path.join(claudeDir, `.agents-backup-${process.pid}-${Date.now()}`);
@@ -148,63 +149,74 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, d
   let promotedRules = false;
   let promotedAgents = false;
   let promotedCommands = false;
-  let skillTx = { movedSkills: [], promotedSkills: [] };
+  const skillTx = { movedSkills: [], promotedSkills: [] };
   let copiedCommands = [];
   let copiedSkills = [];
-  const previousAppliedSkills = Array.isArray(lock.ecc?.appliedSkills) ? lock.ecc.appliedSkills : [];
+  let hasStagedCommands = false;
   try {
     await ensureRepoPatternGitignore(target, { dryRun, silent });
     rulesStage = await fs.mkdtemp(path.join(rulesDir, ".ecc-stage-"));
     agentsStage = await fs.mkdtemp(path.join(claudeDir, ".agents-stage-"));
-    for (const { rule, source } of ruleSources) {
+    for (const { rule, source, files } of ruleSources) {
       if (operations.copyRules) {
         await operations.copyRules(source, path.join(rulesStage, rule));
-        const files = await inspectRegularTree(source);
         completed += files.length;
         operation?.update({ completedUnits: completed, totalUnits: totalFiles + 4, detail: `${completed}/${totalFiles} files` });
       } else {
-        await copyAgentTree(source, path.join(rulesStage, rule), operations, (count, total) => {
+        await copyFiles(source, files, path.join(rulesStage, rule), operations, (count, total) => {
           operation?.update({ completedUnits: completed + count, totalUnits: totalFiles + 4, detail: `${completed + count}/${totalFiles} files` });
           if (count === total) completed += total;
         });
       }
     }
     if (isStandalone) {
-      for (const { rule } of ruleSources) {
-        const ruleStageDir = path.join(rulesStage, rule);
-        if (!exists(ruleStageDir)) continue;
-        for (const file of await inspectRegularTree(ruleStageDir)) {
-          if (!file.endsWith(".md")) continue;
-          const fileName = path.basename(file);
+      // All other packs retain their exact upstream contents and path scopes.
+      if (selectedRules.includes("common")) {
+        for (const name of ["agents.md", "development-workflow.md"]) {
+          const file = path.join(rulesStage, "common", name);
+          if (!exists(file)) continue;
           const raw = await fs.readFile(file, "utf8");
-          const transformed = transformStandaloneRule(rule, fileName, raw, selectedRules);
+          const transformed = transformStandaloneRule("common", name, raw);
           if (transformed !== raw) await fs.writeFile(file, transformed, "utf8");
         }
-      }
-      if (commandSources.length > 0) {
-        commandsStage = await fs.mkdtemp(path.join(claudeDir, ".commands-stage-"));
-        copiedCommands = await copyCommandSources(commandSources, commandsStage, { agents: selectedAgentRelatives });
-        completed += copiedCommands.length;
-      }
-      if (skillSources.length > 0 || previousAppliedSkills.length > 0) {
-        skillsStage = await fs.mkdtemp(path.join(claudeDir, ".skills-stage-"));
-        skillsBackup = await fs.mkdtemp(path.join(claudeDir, ".skills-backup-"));
-        if (skillSources.length > 0) copiedSkills = await copySkillSources(skillSources, skillsStage, operations);
       }
       const workflowSrc = sourceRoot ? path.join(sourceRoot, ".claude.example", "rules", "workflow.md") : null;
       if (!exists(workflowRuleDestination) && workflowSrc && exists(workflowSrc)) {
         await copyRecursive(workflowSrc, workflowRuleDestination, { dryRun, silent: true });
       }
     }
-    await copyAgentTree(agentsRoot, agentsStage, operations, (count, total) => {
+    if (commandSources.length || previousCommands.size) {
+      commandsStage = await fs.mkdtemp(path.join(claudeDir, ".commands-stage-"));
+      const incoming = new Set(commandSources.map(({ name }) => name));
+      if (exists(commandsDestination)) {
+        for (const file of await inspectRegularTree(commandsDestination, { label: ".claude/commands" })) {
+          const name = path.relative(commandsDestination, file).split(path.sep).join("/");
+          if (previousCommands.has(name)) continue;
+          if (incoming.has(name)) throw new Error(`ECC command conflicts with project command: ${name}`);
+          const destination = path.join(commandsStage, name);
+          await ensureDir(path.dirname(destination));
+          await fs.copyFile(file, destination);
+          hasStagedCommands = true;
+        }
+      }
+      copiedCommands = await copyCommandSources(commandSources, commandsStage, { agents: selectedAgentRelatives });
+      hasStagedCommands ||= copiedCommands.length > 0;
+      completed += copiedCommands.length;
+    }
+    if (skillSources.length || previousAppliedSkills.length) {
+      skillsStage = await fs.mkdtemp(path.join(claudeDir, ".skills-stage-"));
+      skillsBackup = await fs.mkdtemp(path.join(claudeDir, ".skills-backup-"));
+      copiedSkills = await copySkillSources(skillSources, skillsStage, operations);
+    }
+    await copyFiles(agentsRoot, agentFiles, agentsStage, operations, (count, total) => {
       operation?.update({ completedUnits: completed + count, totalUnits: totalFiles + 4, detail: `${completed + count}/${totalFiles} files` });
       if (count === total) completed += total;
-    }, { requireNonEmpty: true, allowedRelativePaths: new Set(selectedAgentRelatives) });
-    const manifest = await buildAgentManifest(agentsStage);
+    });
+    const [manifest, ruleManifest] = await Promise.all([buildFileManifest(agentsStage), buildFileManifest(rulesStage)]);
     await backupPaths(target, [
       ".claude/rules/ecc",
-      ...(isStandalone && exists(commandsDestination) ? [".claude/commands"] : []),
-      ...(isStandalone ? previousAppliedSkills.filter((skill) => exists(path.join(skillsDestination, skill))).map((skill) => `.claude/skills/${skill}`) : [])
+      ...(commandsStage && exists(commandsDestination) ? [".claude/commands"] : []),
+      ...previousAppliedSkills.filter((skill) => exists(path.join(skillsDestination, skill))).map((skill) => `.claude/skills/${skill}`)
     ], {
       dryRun,
       progress,
@@ -231,12 +243,13 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, d
     await (operations.rename || fs.rename)(agentsStage, agentsDestination);
     promotedAgents = true;
     operation?.update({ completedUnits: ++completed, totalUnits: totalFiles + 4, detail: "Promoting ECC agents" });
-    if (commandsStage) {
+    if (hasStagedCommands) {
       await (operations.rename || fs.rename)(commandsStage, commandsDestination);
       promotedCommands = true;
     }
     if (skillsStage && skillsBackup) {
-      skillTx = await promoteManagedSkills({
+      await promoteManagedSkills({
+        ...skillTx,
         skillsDestination,
         skillsStage,
         skillsBackup,
@@ -245,15 +258,17 @@ export async function syncEccRulesAndAgents({ target, eccCache, selectedRules, d
         rename: operations.rename || fs.rename
       });
     }
+    const { workflowsSyncedBy, appliedCommands, appliedSkills, ...priorEcc } = lock.ecc || {};
     const nextLock = {
       ...lock,
       ecc: {
-        ...(lock.ecc || {}),
+        ...priorEcc,
         installMode: eccMode,
         agentsSyncedBy: "repo-pattern-auto-cache",
         agentsSource: ECC_REPO_URL,
         agentsRevision: revision,
         appliedAgents: manifest,
+        ruleManifest,
         agentsAppliedAt: new Date().toISOString(),
         ...(isStandalone ? { workflowsSyncedBy: "repo-pattern-auto-cache", appliedCommands: copiedCommands, appliedSkills: copiedSkills } : {})
       }

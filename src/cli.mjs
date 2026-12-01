@@ -217,6 +217,9 @@ async function main() {
       case "rules": {
         const existingConfig = await readJson(path.join(options.target, ".repo-pattern", ".repo-pattern.json"), {});
         const eccMode = options.eccMode || existingConfig.ecc?.installMode || "standalone";
+        if (existingConfig.mode === "target" && existingConfig.ecc?.installMode && eccMode !== existingConfig.ecc.installMode) {
+          throw new Error(`Changing ECC mode also changes plugin settings. Run repo-pattern setup --ecc-mode ${eccMode} with the project's selections.`);
+        }
         const ruleMode = options.rules.length > 0 ? "manual" : "auto";
         const rules = options.rules.length > 0 ? [...new Set(["common", ...options.rules])] : null;
         await applyEccRules({ target: options.target, ruleMode, rules, eccMode, allAgents: options.allAgents, sourceRoot, dryRun: options.dryRun, output: { summary: printSummary } });

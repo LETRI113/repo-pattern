@@ -65,16 +65,21 @@ async function writeDoctorFixture(target, { appliedRules = ["typescript"], creat
       localRules: false
     }
   }), "utf8");
+  const rulesRoot = path.join(target, ".claude", "rules", "ecc");
+  if (createRuleDirs) {
+    for (const rule of appliedRules) {
+      await fs.mkdir(path.join(rulesRoot, rule), { recursive: true });
+      await fs.writeFile(path.join(rulesRoot, rule, "rule.md"), "fixture rule");
+    }
+  }
   await fs.writeFile(path.join(target, ".repo-pattern", ".repo-pattern.lock.json"), JSON.stringify({
     ecc: {
       status: "not-run",
       rulesSyncedBy: "repo-pattern-auto-cache",
-      appliedRules
+      appliedRules,
+      ruleManifest: createRuleDirs && appliedRules.length ? await buildAgentManifest(rulesRoot) : []
     }
   }), "utf8");
-  if (createRuleDirs) {
-    for (const rule of appliedRules) await fs.mkdir(path.join(target, ".claude", "rules", "ecc", rule), { recursive: true });
-  }
 }
 
 const doctorTarget = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-doctor-"));
@@ -161,6 +166,7 @@ try {
   const pythonEccCache = path.join(pythonRulesTarget, ".repo-pattern", "cache", "ECC");
   for (const rule of ["common", "python"]) {
     await fs.mkdir(path.join(pythonEccCache, "rules", rule), { recursive: true });
+    await fs.writeFile(path.join(pythonEccCache, "rules", rule, "rule.md"), "fixture rule");
   }
   await fs.mkdir(path.join(pythonEccCache, "agents", "nested"), { recursive: true });
   await fs.writeFile(path.join(pythonEccCache, "agents", "B.md"), "upper", "utf8");
@@ -190,6 +196,7 @@ try {
 
   for (const rule of ["common", "python"]) {
     await fs.mkdir(path.join(pythonEccCache, "rules", rule), { recursive: true });
+    await fs.writeFile(path.join(pythonEccCache, "rules", rule, "rule.md"), "fixture rule");
   }
   await fs.mkdir(path.join(pythonEccCache, "agents", "nested"), { recursive: true });
   await fs.writeFile(path.join(pythonEccCache, "agents", "B.md"), "upper", "utf8");

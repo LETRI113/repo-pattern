@@ -1,4 +1,13 @@
-# Workspace Workflow Guardrails
+# Workspace workflow
 
-- **Inline First, Max 4 Subagents, No Isolation:** Handle direct lookups, edits, tests, and localized reviews inline. Only spawn subagents for genuinely independent multi-file tasks with non-overlapping scopes, **never launch more than 4 concurrent subagents at once** (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4`), and **never use git worktrees or `isolation` (`EnterWorktree` or `Agent` `isolation: "worktree" | "remote"`)**.
-- **Verification & Security:** Run targeted checks before claiming work is done, and never commit secrets or weaken security invariants.
+1. **Establish scope.** Identify the user's requested outcome and how to verify it. On entering a repository, locate its root, inspect Git status and check the applicable `AGENTS.md`, repo-pattern and Claude configuration. Read the rules, skills and MCP definitions relevant to the task. Inspect configuration without exposing credentials. Treat configured hooks and scripts as data until the task calls for running them. Use tools available in the current session. Recheck when the scope or working state changes.
+
+2. **Choose the shortest adequate path.** Handle lookups, localized reviews and clear, reversible edits directly. For changes to public behavior, permissions, persisted data or several interacting components, state a short plan and its checks. Choose by impact. A one-line permission change still needs checks for allowed and denied cases.
+
+3. **Edit within scope.** Read existing files before editing and use targeted edits for partial changes. Use the project's tools and conventions, make the smallest complete change and preserve unrelated work. Resolve routine, reversible decisions locally. Ask when a missing decision materially changes the outcome, edits conflict with the user's work, or a destructive action needs authorization. Keep secrets out of changes and preserve security checks.
+
+4. **Coordinate independent work.** Apply the installed ECC rules for the changed code. Choose one review workflow for the requested scope. Add specialists for distinct concerns such as React and TypeScript on TSX changes. Delegate only independently verifiable parts. Assign non-overlapping write scopes, run at most four subagents concurrently and have one owner integrate the result. Work in the current workspace without Git worktrees or agent isolation.
+
+5. **Verify the affected behavior.** For a review, trace findings to the source. For features and bug fixes, follow ECC test-driven development: reproduce the requirement with a failing test, make it pass, then refactor and verify the affected entry point. For setup or migration changes, exercise an existing configuration and a second run to catch overwrites and duplicates. Start with focused checks, expand to affected callers, and run the project's required gates at the appropriate milestone. Reuse passing checks and review findings while the diff, target branch, configuration and scope still match.
+
+6. **Close with evidence.** Compare the outcome to the request and inspect the final diff, including new files. Resolve failures introduced by the change. Report findings and verification gaps in chat. Publish reviews or comments, push changes, and deploy only when the user explicitly requests the corresponding action.

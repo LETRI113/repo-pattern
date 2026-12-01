@@ -34,6 +34,14 @@ test("eval selector identifies changed prompt sources and contract suites", () =
       "test/setup/setup-contract.test.mjs",
       "test/setup/mcp-and-settings.test.mjs"
     ]);
+    mkdirSync(join(fixture, ".claude.example/rules"), { recursive: true });
+    writeFileSync(join(fixture, ".claude.example/rules/workflow.md"), "workflow\n");
+    mkdirSync(join(fixture, "src/ecc"), { recursive: true });
+    writeFileSync(join(fixture, "src/ecc/ecc-transforms.mjs"), "transform\n");
+    const mixed = JSON.parse(execFileSync(process.execPath, [selector], { cwd: fixture }));
+    assert.ok(mixed.promptSources.includes(".claude.example/rules/workflow.md"));
+    assert.ok(mixed.promptSources.includes("src/ecc/ecc-transforms.mjs"));
+    assert.deepEqual(mixed.suites, [...result.suites, "test/ecc/ecc-standalone-workflows.test.mjs"]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

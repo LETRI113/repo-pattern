@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { auditProject } from "../../src/audit.mjs";
 import { doctorProject } from "../../src/doctor.mjs";
 import { printAudit } from "../../src/ui/reports.mjs";
-import { selectEccWorkflowBundle, transformStandaloneSkillFile } from "../../src/ecc/ecc-workflows.mjs";
+import { selectEccWorkflowBundle, transformStandaloneRule, transformStandaloneSkillFile } from "../../src/ecc/ecc-workflows.mjs";
 import { ensureEccCache } from "../../src/ecc/ecc-source.mjs";
 import { applyEccRules } from "../../src/ecc/rules.mjs";
 import { provisionProject } from "../../src/setup/provision.mjs";
@@ -83,7 +83,7 @@ async function seedMultiStackEccCache(eccCache) {
   );
   await fs.writeFile(
     path.join(eccCache, "commands", "code-review.md"),
-    "Use for a checklist review, and for the adversarially-verified Workflow pass use /orch-review.\n"
+    "Use for a checklist review, and for the adversarially-verified Workflow pass use /orch-review.\n\n### Phase 7 — PUBLISH\n\nPost the review to GitHub:\n"
   );
   await fs.writeFile(
     path.join(eccCache, "commands", "review-pr.md"),
@@ -114,6 +114,15 @@ async function seedMultiStackEccCache(eccCache) {
 }
 
 test("selectEccWorkflowBundle trims duplicate commands and scopes Python/DB/Docker domains", () => {
+  for (const stack of ["vue", "nuxt", "angular", "typescript"]) {
+    const bundle = selectEccWorkflowBundle(["web", stack]);
+    assert.ok(!bundle.commands.includes("react-review.md"));
+    assert.ok(!bundle.agents.includes("react-reviewer.md"));
+  }
+  for (const stack of ["react", "react-native"]) {
+    const bundle = selectEccWorkflowBundle(["web", stack]);
+    assert.equal(bundle.commands.filter((name) => name === "react-review.md").length, 1);
+  }
   const leanPy = selectEccWorkflowBundle(["common", "python"], { domains: { hasBackend: true, hasDatabase: false, hasDocker: false, pythonFrameworks: [] } });
   assert.ok(leanPy.commands.includes("python-review.md"));
   assert.ok(!leanPy.commands.includes("fastapi-review.md"));
@@ -138,6 +147,26 @@ test("selectEccWorkflowBundle trims duplicate commands and scopes Python/DB/Dock
     transformStandaloneSkillFile("SKILL.md", "see `rules/common/development-workflow.md`"),
     "see `.claude/rules/ecc/common/development-workflow.md`"
   );
+});
+
+test("standalone rules reference the workspace workflow once across refreshes", () => {
+  for (const [file, heading, legacy] of [
+    ["agents.md", "## Immediate Agent Usage", "> Follow `.claude/rules/workflow.md` (**Inline First**): handle direct lookups, small edits, and localized checks inline; delegate below for multi-file or complex tasks."],
+    ["development-workflow.md", "# Development Workflow", "> Scope: Apply the multi-step pipeline below to non-trivial or multi-file features; for small single-file fixes, stay **Inline First** per `.claude/rules/workflow.md`."]
+  ]) {
+    for (const newline of ["\n", "\r\n"]) {
+      const body = "1. Check the affected behavior.";
+      const transform = (lines) => transformStandaloneRule("common", file, lines.join(newline));
+      const fresh = transform([heading, "", body, ""]);
+      assert.equal(fresh.split("`.claude/rules/workflow.md`").length - 1, 1);
+      assert.ok(fresh.endsWith(["", "", body, ""].join(newline)));
+      assert.equal(transform([heading, "", legacy, body, ""]), fresh);
+      assert.equal(transformStandaloneRule("common", file, fresh), fresh);
+      const projectNote = "> Our **Inline First** checklist extends `.claude/rules/workflow.md`.";
+      assert.ok(transform([heading, "", projectNote, "", body]).includes(projectNote));
+      assert.equal(transform([body]), body);
+    }
+  }
 });
 
 test("standalone ECC mode deduplicates rules, trims dead command refs, and stays clean in audit/doctor", async () => {
@@ -166,7 +195,10 @@ test("standalone ECC mode deduplicates rules, trims dead command refs, and stays
     assert.equal(localSettings.enabledPlugins["ecc@ecc"], undefined);
     assert.equal(lock.ecc.installMode, "standalone");
 
-    await fs.access(path.join(target, ".claude", "rules", "workflow.md"));
+    const workspaceRule = await fs.readFile(path.join(target, ".claude", "rules", "workflow.md"), "utf8");
+    assert.equal(workspaceRule, await fs.readFile(path.join(repoRoot, ".claude.example", "rules", "workflow.md"), "utf8"));
+    const instructions = await fs.readFile(path.join(target, ".claude", "CLAUDE.md"), "utf8");
+    assert.match(instructions, /\.claude\/rules\/workflow\.md/);
     await fs.access(path.join(target, ".claude", "commands", "plan.md"));
     await fs.access(path.join(target, ".claude", "commands", "react-review.md"));
     await assert.rejects(() => fs.access(path.join(target, ".claude", "commands", "database-migration.md")), { code: "ENOENT" });
@@ -182,18 +214,19 @@ test("standalone ECC mode deduplicates rules, trims dead command refs, and stays
     await assert.rejects(() => fs.access(path.join(target, ".claude", "agents", "database-reviewer.md")), { code: "ENOENT" });
     await assert.rejects(() => fs.access(path.join(target, ".claude", "agents", "rust-reviewer.md")), { code: "ENOENT" });
 
-    // Web globs deduplicate *.tsx/*.jsx when React/TypeScript packs are active
+    // Component files receive both web and framework-specific rules.
     const webStyleRule = await fs.readFile(path.join(target, ".claude", "rules", "ecc", "web", "coding-style.md"), "utf8");
-    assert.doesNotMatch(webStyleRule, /\*\*\/\*\.tsx|\*\*\/\*\.jsx/);
+    for (const ext of ["tsx", "jsx", "vue"]) assert.ok(webStyleRule.includes(`**/*.${ext}`));
     assert.match(webStyleRule, /\*\*\/\*\.css/);
 
-    // Common agents + dev-workflow align with Inline First
+    // ECC keeps the agent roster and development steps under the workspace workflow.
     const agentsRule = await fs.readFile(path.join(target, ".claude", "rules", "ecc", "common", "agents.md"), "utf8");
     assert.doesNotMatch(agentsRule, /ecc:planner|ecc:rust-reviewer/);
     assert.match(agentsRule, /\| planner \|/);
-    assert.match(agentsRule, /Inline First/);
+    assert.match(agentsRule, /\.claude\/rules\/workflow\.md/);
     const devWorkflowRule = await fs.readFile(path.join(target, ".claude", "rules", "ecc", "common", "development-workflow.md"), "utf8");
-    assert.match(devWorkflowRule, /Inline First/);
+    assert.match(devWorkflowRule, /\.claude\/rules\/workflow\.md/);
+    assert.match(devWorkflowRule, /1\. Plan First/);
 
     // Dead command & agent references are stripped in standalone mode
     const reviewPr = await fs.readFile(path.join(target, ".claude", "commands", "review-pr.md"), "utf8");
@@ -202,6 +235,7 @@ test("standalone ECC mode deduplicates rules, trims dead command refs, and stays
     assert.doesNotMatch(planCmd, /\/multi-plan|\/plan-canvas/);
     const codeReviewCmd = await fs.readFile(path.join(target, ".claude", "commands", "code-review.md"), "utf8");
     assert.doesNotMatch(codeReviewCmd, /\/orch-review/);
+    assert.match(codeReviewCmd, /only when the user explicitly requests posting the review/);
 
     const standaloneAudit = await auditProject(target, { silent: true });
     assert.equal(standaloneAudit.state, "ECC_NATIVE_MINIMAL");
@@ -210,6 +244,15 @@ test("standalone ECC mode deduplicates rules, trims dead command refs, and stays
     printAudit(standaloneAudit);
     console.log = () => {};
     assert.doesNotMatch(auditLines.join("\n"), /⚠/);
+    await doctorProject(target, { silent: true });
+
+    const commonRule = path.join(target, ".claude", "rules", "ecc", "common", "coding-style.md");
+    const originalRule = await fs.readFile(commonRule);
+    await fs.writeFile(commonRule, "changed\n");
+    await assert.rejects(() => doctorProject(target, { silent: true }), /Doctor failed/);
+    await fs.unlink(commonRule);
+    await assert.rejects(() => doctorProject(target, { silent: true }), /Doctor failed/);
+    await fs.writeFile(commonRule, originalRule);
     await doctorProject(target, { silent: true });
 
     // Deleting a locked workflow command must be caught by doctor
@@ -399,4 +442,66 @@ test("standalone ECC rollback restores stale stack skills on lock write failure"
     console.warn = originalWarn;
     await fs.rm(target, { recursive: true, force: true });
   }
+});
+
+test("first standalone sync preserves a project skill that has the same name as an ECC skill", async (t) => {
+  const target = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-skill-conflict-"));
+  t.after(() => fs.rm(target, { recursive: true, force: true }));
+  await seedMultiStackEccCache(path.join(target, ".repo-pattern", "cache", "ECC"));
+  const skill = path.join(target, ".claude", "skills", "verification-loop");
+  await fs.mkdir(skill, { recursive: true });
+  await fs.writeFile(path.join(skill, "SKILL.md"), "project verification");
+  await assert.rejects(
+    applyEccRules({ target, sourceRoot: repoRoot, eccMode: "standalone", ruleMode: "manual", rules: ["common"], silent: true }),
+    /ECC skill conflicts with project skill: verification-loop/
+  );
+  assert.equal(await fs.readFile(path.join(skill, "SKILL.md"), "utf8"), "project verification");
+  await assert.rejects(fs.access(path.join(target, ".repo-pattern", ".repo-pattern.lock.json")), { code: "ENOENT" });
+});
+
+test("switching to plugin retires only locked standalone commands and skills", async (t) => {
+  const target = await fs.mkdtemp(path.join(os.tmpdir(), "repo-pattern-switch-plugin-"));
+  t.after(() => fs.rm(target, { recursive: true, force: true }));
+  const cache = path.join(target, ".repo-pattern", "cache", "ECC");
+  const options = { target, sourceRoot: repoRoot, setupPipeline: "ecc", mcpServers: [], ruleMode: "manual", rules: ["common", "python"] };
+  await seedMultiStackEccCache(cache);
+  await provisionProject({ ...options, eccMode: "standalone" });
+  const commands = path.join(target, ".claude", "commands");
+  const skills = path.join(target, ".claude", "skills");
+  await fs.writeFile(path.join(commands, "local.md"), "my command");
+  await fs.mkdir(path.join(skills, "local"));
+  await fs.writeFile(path.join(skills, "local", "SKILL.md"), "my skill");
+  const configPath = path.join(target, ".repo-pattern", ".repo-pattern.json");
+  assert.equal(JSON.parse(await fs.readFile(configPath)).runtime.localSkills, true);
+  await doctorProject(target, { silent: true });
+  await fs.rename(path.join(skills, "verification-loop"), path.join(skills, "renamed"));
+  await assert.rejects(doctorProject(target, { silent: true }), /Doctor failed/);
+  await fs.rename(path.join(skills, "renamed"), path.join(skills, "verification-loop"));
+  await seedMultiStackEccCache(cache);
+  await assert.rejects(() => applyEccRules({
+    ...options, eccMode: "plugin", silent: true,
+    operations: { rename: async (source, destination) => {
+      if (source === path.join(skills, "verification-loop")) throw new Error("interrupted skill cleanup");
+      await fs.rename(source, destination);
+    } }
+  }), /interrupted skill cleanup/);
+  await fs.access(path.join(commands, "python-review.md"));
+  await fs.access(path.join(skills, "tdd-workflow", "SKILL.md"));
+  await provisionProject({ ...options, eccMode: "plugin" });
+  const lock = JSON.parse(await fs.readFile(path.join(target, ".repo-pattern", ".repo-pattern.lock.json")));
+  assert.equal(lock.ecc.installMode, "plugin");
+  assert.equal(lock.ecc.workflowsSyncedBy, undefined);
+  assert.equal(lock.ecc.appliedSkills, undefined);
+  assert.equal(lock.ecc.appliedCommands, undefined);
+  assert.deepEqual(await fs.readdir(commands), ["local.md"]);
+  assert.deepEqual(await fs.readdir(skills), ["local"]);
+  assert.equal(await fs.readFile(path.join(commands, "local.md"), "utf8"), "my command");
+  assert.equal(await fs.readFile(path.join(skills, "local", "SKILL.md"), "utf8"), "my skill");
+  await doctorProject(target, { silent: true });
+  await seedMultiStackEccCache(cache);
+  await provisionProject({ ...options, eccMode: "standalone" });
+  await provisionProject({ ...options, setupPipeline: "none", applyRules: false });
+  assert.deepEqual(await fs.readdir(commands), ["local.md"]);
+  assert.deepEqual(await fs.readdir(skills), ["local"]);
+  await doctorProject(target, { silent: true });
 });

@@ -17,7 +17,8 @@ function injectedAdapters() {
   };
 }
 
-function withInteractiveTerminal(callback, { stdinTTY = true, stdoutTTY = true, env = { CI: "" } } = {}) {
+function withInteractiveTerminal(callback, { stdinTTY = true, stdoutTTY = true, env = {} } = {}) {
+  env = { CI: "", TERM: "xterm-256color", NO_COLOR: "", ...env };
   const originalLog = console.log;
   const originalWarn = console.warn;
   const originalStdinTty = process.stdin.isTTY;

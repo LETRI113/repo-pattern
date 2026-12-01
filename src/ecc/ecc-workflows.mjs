@@ -82,8 +82,7 @@ const STACK_BUNDLES = {
     skills: ["react-patterns", "react-testing", "react-performance", "frontend-patterns", "frontend-a11y", "accessibility"]
   },
   web: {
-    commands: ["react-build.md", "react-review.md", "react-test.md"],
-    agents: ["react-build-resolver.md", "react-reviewer.md", "a11y-architect.md"],
+    agents: ["a11y-architect.md"],
     skills: ["frontend-patterns", "frontend-a11y", "accessibility"]
   },
   "react-native": {
@@ -202,7 +201,8 @@ export async function collectStandaloneCommandSources(eccCache, selectedCommands
     }
   }
   const available = [...commandMap.keys()].sort();
-  return selectCuratedEntries(available, selectedCommands).map((name) => ({ name, source: commandMap.get(name) }));
+  const selected = new Set(selectedCommands);
+  return available.filter((name) => selected.has(name)).map((name) => ({ name, source: commandMap.get(name) }));
 }
 
 export async function collectStandaloneSkillSources(eccCache, selectedSkills = CURATED_ECC_SKILLS) {
@@ -256,23 +256,24 @@ export async function copySkillSources(skillSources, destinationDir, operations 
   return copied;
 }
 
-export async function assertSafeSkillDestinations(skillsDestination, skillNames) {
-  for (const name of skillNames) {
+export async function assertSafeSkillDestinations(skillsDestination, previousSkills, incomingSkills = []) {
+  const managed = new Set(previousSkills);
+  for (const name of new Set([...managed, ...incomingSkills])) {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9._-]*$/i.test(name)) throw new Error("Invalid managed ECC skill name.");
     const dest = path.join(skillsDestination, name);
     try {
       const stat = await fs.lstat(dest);
       if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`.claude/skills/${name} must be a regular directory.`);
+      if (!managed.has(name)) throw new Error(`ECC skill conflicts with project skill: ${name}`);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
   }
 }
 
-export async function promoteManagedSkills({ skillsDestination, skillsStage, skillsBackup, previousSkills = [], newSkills = [], rename = fs.rename }) {
+export async function promoteManagedSkills({ skillsDestination, skillsStage, skillsBackup, previousSkills = [], newSkills = [], movedSkills = [], promotedSkills = [], rename = fs.rename }) {
   await ensureDir(skillsDestination);
   const managedNames = [...new Set([...previousSkills, ...newSkills])];
-  const movedSkills = [];
-  const promotedSkills = [];
   for (const name of managedNames) {
     const dest = path.join(skillsDestination, name);
     if (exists(dest)) {

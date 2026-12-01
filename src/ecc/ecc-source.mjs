@@ -99,8 +99,8 @@ export async function validateEccAgentSource(eccCache) {
   if (source !== ECC_REPO_URL) throw new Error(`ECC cache origin must be ${ECC_REPO_URL}.`);
   if (!REVISION_RE.test(revision)) throw new Error("ECC cache HEAD is not a full Git commit revision.");
   const agentsRoot = path.join(eccCache, "agents");
-  await inspectRegularTree(agentsRoot, { requireNonEmpty: true });
-  return { agentsRoot, revision };
+  const agentFiles = await inspectRegularTree(agentsRoot, { requireNonEmpty: true });
+  return { agentsRoot, revision, agentFiles };
 }
 
 export function assertEccSourceMatchesHead(eccCache) {

@@ -1,6 +1,6 @@
 {
   "$schema": "https://github.com/garrytan/gstack/docs/pregate.md#pregate-v1",
-  "runner": "npm test -- {files}",
+  "runner": "node --test --test-concurrency=1 {files}",
   "dependencies": {
     ".gitignore": [],
     "scripts/lib/**": ["test/shared/shared-contract.test.mjs", "test/shared/filesystem.test.mjs"],
@@ -10,6 +10,9 @@
     "scripts/test-coverage.mjs": ["test/tooling/coverage-cli.test.mjs"],
     "scripts/check-module-limits.mjs": ["test/tooling/quality-gates.test.mjs"],
     "scripts/repo-pattern.mjs": ["test/cli/cli-contract.test.mjs"],
+    ".claude.example/CLAUDE.md": ["test/ecc/ecc-standalone-workflows.test.mjs"],
+    ".claude.example/rules/**": ["test/ecc/ecc-standalone-workflows.test.mjs"],
+    "src/ecc/**": ["test/ecc/ecc-contract.test.mjs", "test/ecc/ecc-rules-and-manifest.test.mjs", "test/ecc/ecc-source-and-transaction.test.mjs", "test/ecc/ecc-standalone-workflows.test.mjs", "test/ecc/ecc-setup-registry.test.mjs"],
     "src/**": [
       "test/cli/cli-contract.test.mjs",
       "test/setup/mcp-attribution-contract.test.mjs",
@@ -28,7 +31,7 @@
     "scripts/vendor/herdr/**": ["test/setup/setup-contract.test.mjs", "test/setup/herdr.test.mjs"],
     "docs/**": ["test/setup/setup-characterization.test.mjs"],
     "docs/plans/**": ["test/setup/setup-characterization.test.mjs"],
-    "scripts/check-coverage.mjs": ["test/tooling/coverage-cli.test.mjs"],
+    "scripts/check-coverage.mjs": ["test/tooling/quality-gates.test.mjs", "test/tooling/coverage-cli.test.mjs"],
     "scripts/select-evals.mjs": ["test/tooling/eval-selector.test.mjs"],
     ".github/workflows/ci.yml": ["test/cli/cli-contract.test.mjs", "test/tooling/quality-gates.test.mjs"],
     "scripts/**": [

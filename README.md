@@ -112,7 +112,7 @@ target-project/
 │   ├── settings.local.json       # local provider settings, gitignored
 │   ├── hooks/remove-generated-attribution.mjs
 │   ├── hooks/sanitize-agent-input.mjs # installed by setup
-│   ├── rules/workflow.md         # standalone non-worktree & subagent guardrails
+│   ├── rules/workflow.md         # shared workflow for every setup pipeline
 │   ├── rules/ecc/                # when ECC rules are applied
 │   ├── commands/                 # curated ECC slash workflows (standalone mode)
 │   ├── agents/                   # when ECC rules are applied

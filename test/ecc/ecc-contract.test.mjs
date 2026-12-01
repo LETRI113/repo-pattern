@@ -94,11 +94,19 @@ test("applyEccRules adds Python uv guidance once and skips it for non-Python rul
     const pythonClaudeMd = path.join(pythonTarget, ".claude", "CLAUDE.md");
     const first = await fs.readFile(pythonClaudeMd, "utf8");
     assert.equal(first.match(/<!-- USE UV:Start -->/g).length, 1);
+    const legacy = first.slice(first.indexOf("<!-- USE UV:Start -->")).replace("--python 3.12 --", "--python --");
+    await fs.writeFile(pythonClaudeMd, (first + legacy).replaceAll("\n", "\r\n"));
     await fs.rm(path.join(pythonTarget, ".repo-pattern", "cache", "ECC"), { recursive: true, force: true });
     await writeGitFixture(pythonTarget, { rule: "python" });
     await applyEccRules({ target: pythonTarget, ruleMode: "manual", rules: ["python"] });
     const second = await fs.readFile(pythonClaudeMd, "utf8");
-    assert.equal(second, first);
+    assert.equal(second, first.replaceAll("\n", "\r\n"));
+    await fs.appendFile(pythonClaudeMd, "Local project note\n");
+    await writeGitFixture(pythonTarget, { rule: "common" });
+    await applyEccRules({ target: pythonTarget, ruleMode: "manual", rules: ["common"] });
+    const migrated = await fs.readFile(pythonClaudeMd, "utf8");
+    assert.doesNotMatch(migrated, /<!-- USE UV:Start -->/);
+    assert.match(migrated, /^project guidance\s+Local project note\n$/);
 
     await applyEccRules({ target: genericTarget, ruleMode: "manual", rules: ["common"] });
     assert.doesNotMatch(await fs.readFile(path.join(genericTarget, ".claude", "CLAUDE.md"), "utf8"), /<!-- USE UV:Start -->/);

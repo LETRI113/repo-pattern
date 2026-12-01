@@ -7,6 +7,7 @@ import { auditProject } from "./audit.mjs";
 import { ensureRepoPatternGitignore, isTracked, readJson, readRepoLock, repoLockPath, writePrivateJson } from "./shared/fs-utils.mjs";
 import { applyPlanTuneHooks, validateProjectGstack } from "./gstack/gstack.mjs";
 import { isValidEccAgentProvenance, verifyAgentInventory } from "./ecc/rules.mjs";
+import { verifyFileInventory } from "./ecc/ecc-agent-manifest.mjs";
 import { claudeVersionSupportsUserScope } from "./setup/bypass-permissions.mjs";
 import { printDoctor } from "./ui/reports.mjs";
 
@@ -36,8 +37,10 @@ async function addEccChecks(check, audit, lock, target) {
     check(appliedRules.length > 0, ".repo-pattern/.repo-pattern.lock.json ecc.appliedRules lists synced ECC rule packs");
     check(audit.hasOnlyEccRulesDir, ".claude/rules/ecc contains only ECC-managed project rules");
     check(audit.hasClaudeEccRulesDir && existingRules.size > 0, ".claude/rules/ecc contains synced ECC rule pack directories");
+    check(await verifyFileInventory(path.join(target, ".claude", "rules", "ecc"), lock.ecc?.ruleManifest), "ECC rule files match the locked SHA-256 manifest", { reason: "Refresh ECC rules with repo-pattern rules and the project’s selected packs to create or repair the file manifest." });
     check(appliedRules.every((rule) => existingRules.has(rule)), "all locked ECC rule packs exist under .claude/rules/ecc");
   }
+  if (lock.ecc?.installMode === "plugin") check(!lock.ecc.workflowsSyncedBy, "ECC plugin mode has released standalone workflows");
   const appliedAgents = lock.ecc?.appliedAgents || [];
   const managedAgentsClaimed = lock.ecc?.agentsSyncedBy === "repo-pattern-auto-cache" || appliedAgents.length > 0;
   if (managedAgentsClaimed) {
@@ -163,9 +166,10 @@ export async function doctorProject(target, { updateLock = false, dryRun = false
   const isStandaloneEcc = repoPattern.ecc?.installMode === "standalone" || lock.ecc?.installMode === "standalone";
   const allowSourceSkills = repoPattern.mode === "template";
   const managedEccSkills = Array.isArray(lock.ecc?.appliedSkills) ? lock.ecc.appliedSkills : [];
-  const managedSkills = (repoPattern.runtime?.localSkills === true || managedEccSkills.length > 0) && audit.hasOnlyManagedSkills;
+  const hasConfiguredSkills = repoPattern.mode === "target" && audit.expectedSkillDirs.length > 0;
+  const managedSkills = (repoPattern.runtime?.localSkills === true || managedEccSkills.length > 0) && (hasConfiguredSkills || audit.hasOnlyManagedSkills);
   check(!audit.hasClaudeSkillsDir || allowSourceSkills || audit.hasRepoPatternJson, ".claude/skills is preserved for initialized repo-pattern projects");
-  check(!audit.hasClaudeCommandsDir || audit.hasManagedEccWorkflows, ".claude/commands contains only repo-pattern-managed ECC workflows when present");
+  check(!audit.hasClaudeCommandsDir || audit.hasManagedEccWorkflows || audit.allowsProjectCommands, ".claude/commands belongs to an initialized workspace");
   check(!audit.hasClaudeHooksDir || audit.hasOnlyGeneratedAttributionHookFile, ".claude/hooks contains only repo-pattern-managed hooks");
   check(!audit.hasClaudeScriptsDir, ".claude/scripts does not exist");
   check(!audit.hasClaudeEccRulesDir || audit.hasManagedEccRules, ".claude/rules/ecc is repo-pattern-managed when present");
@@ -190,7 +194,7 @@ export async function doctorProject(target, { updateLock = false, dryRun = false
   }[repoPattern.workflow] || "ecc";
   check(["ecc-native", "gstack", "ecc-gstack", "none"].includes(repoPattern.workflow), ".repo-pattern/.repo-pattern.json workflow is ecc-native, gstack, ecc-gstack, or none");
   check(repoPattern.runtime?.localSkills === false || managedSkills, ".repo-pattern/.repo-pattern.json runtime.localSkills=false unless optional or ECC skills are managed");
-  if (managedSkills && audit.expectedSkillDirs.length > 0) check(audit.hasClaudeSkillsDir, ".claude/skills exists for managed skills");
+  if (audit.missingManagedSkillDirs.length) check(false, `Missing managed skills under .claude/skills: ${audit.missingManagedSkillDirs.join(", ")}`);
   check(repoPattern.runtime?.localCommands === false || (isStandaloneEcc && (!audit.hasClaudeCommandsDir || audit.hasManagedEccWorkflows)), ".repo-pattern/.repo-pattern.json runtime.localCommands=false unless ECC workflows are managed");
   check(repoPattern.runtime?.localHooks === false, ".repo-pattern/.repo-pattern.json runtime.localHooks=false");
   check(repoPattern.runtime?.localScripts === false, ".repo-pattern/.repo-pattern.json runtime.localScripts=false");

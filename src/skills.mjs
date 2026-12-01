@@ -417,13 +417,14 @@ export async function applyOptionalSkills({
 
   appliedSkills.push(...pluginSkills.map((skill) => ({ name: skill.value, source: skill.source, revision: skill.revision, license: skill.license, installedDirs: [], plugin: skill.plugin })));
 
-  repoConfig.runtime = { ...(repoConfig.runtime || {}), localSkills: localSkills.length > 0 };
+  const lock = await readRepoLock(target, {});
+  const hasEccSkills = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache" && lock.ecc.appliedSkills?.length > 0;
+  repoConfig.runtime = { ...(repoConfig.runtime || {}), localSkills: localSkills.length > 0 || hasEccSkills };
   repoConfig.optionalSkills = appliedSkills.map(({ name, source, revision, license, installedDirs, plugin }) => ({ name, source, revision, license, installedDirs, ...(plugin ? { plugin } : {}) }));
   await writeJson(repoConfigPath(target), repoConfig, { dryRun, silent });
 
   await ensureRepoPatternGitignore(target, { dryRun, silent });
   const lockPath = repoLockPath(target);
-  const lock = await readRepoLock(target, {});
   lock.optionalSkills = { appliedSkills, appliedAt: new Date().toISOString() };
   await writeJson(lockPath, lock, { dryRun, silent });
 

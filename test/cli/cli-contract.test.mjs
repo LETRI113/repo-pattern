@@ -16,6 +16,21 @@ function runCli(args) {
   return spawnSync(process.execPath, [cliPath, ...args], { cwd: repoRoot });
 }
 
+test("rules keeps the configured ECC mode and directs mode switches to full setup", async (t) => {
+  const target = await mkdtemp(path.join(os.tmpdir(), "repo-pattern-rules-mode-"));
+  t.after(() => rm(target, { recursive: true, force: true }));
+  const metadata = path.join(target, ".repo-pattern");
+  await fs.mkdir(metadata);
+  const config = path.join(metadata, ".repo-pattern.json");
+  const original = JSON.stringify({ mode: "target", ecc: { installMode: "standalone" } });
+  await fs.writeFile(config, original);
+  const result = runCli(["rules", "--target", target, "--ecc-mode", "plugin"]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr.toString(), /repo-pattern setup --ecc-mode plugin/);
+  assert.equal(await readFile(config, "utf8"), original);
+  assert.equal(runCli(["rules", "--target", target, "--dry-run"]).status, 0);
+});
+
 function normalizeDryRun(output, target, sourceRoot) {
   const wrappedTarget = new RegExp([...target].map((character) => character.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("\\s*"), "g");
   return output.replace(wrappedTarget, baselineTarget).replaceAll(sourceRoot, "<repo-root>");

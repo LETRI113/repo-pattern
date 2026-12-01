@@ -56,15 +56,15 @@ export function validateAgentManifest(manifest) {
   return true;
 }
 
-export async function buildAgentManifest(root) {
+export async function buildFileManifest(root) {
   const files = await inspectRegularTree(root, { requireNonEmpty: true });
   return await Promise.all(files.map(async (file) => ({ path: posixRelative(root, file), sha256: await sha256(file) })));
 }
 
-export async function verifyAgentInventory(root, manifest) {
+export async function verifyFileInventory(root, manifest) {
   if (!validateAgentManifest(manifest)) return false;
   try {
-    return JSON.stringify(await buildAgentManifest(root)) === JSON.stringify(manifest);
+    return JSON.stringify(await buildFileManifest(root)) === JSON.stringify(manifest);
   } catch {
     return false;
   }
@@ -77,4 +77,4 @@ export function isValidEccAgentProvenance(ecc, eccRepoUrl) {
     validateAgentManifest(ecc?.appliedAgents);
 }
 
-export { inspectRegularTree };
+export { inspectRegularTree, buildFileManifest as buildAgentManifest, verifyFileInventory as verifyAgentInventory };

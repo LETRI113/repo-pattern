@@ -3,8 +3,9 @@ import path from "node:path";
 import { backupPaths, exists, readRepoConfig, readRepoLock, removePath, repoConfigPath, repoLockPath, writeJson } from "../shared/fs-utils.mjs";
 import { detectProject, detectProjectDomains } from "../project-detect.mjs";
 import { invalidEccRules, normalizeEccRules, selectEccRules } from "./ecc-rules.mjs";
-import { buildAgentManifest, isValidEccAgentProvenance as validAgentProvenance, validateAgentManifest, verifyAgentInventory } from "./ecc-agent-manifest.mjs";
+import { inspectRegularTree, buildAgentManifest, isValidEccAgentProvenance as validAgentProvenance, validateAgentManifest, verifyAgentInventory } from "./ecc-agent-manifest.mjs";
 import { ECC_REPO_URL, ensureEccCache, formatEccCloneError, hasGitUpstream, validateEccAgentSource } from "./ecc-source.mjs";
+import { assertSafeSkillDestinations } from "./ecc-workflows.mjs";
 import { syncEccRulesAndAgents } from "./ecc-sync-transaction.mjs";
 
 const USE_UV_RULES = `<!-- USE UV:Start -->
@@ -36,8 +37,23 @@ Dependency commands:
 - Inspect deps: \`uv tree\`
 - Temporary tool: \`uvx <tool>\` or \`uv tool run <tool>\`
 
-Rule: \`uv run\` owns \`.venv\`. Put uv options before the child command: \`uv run --python -- pytest -q\`.
+Rule: \`uv run\` owns \`.venv\`. Put uv options before the child command, for example \`uv run --python 3.12 -- pytest -q\`.
 <!-- USE UV:End -->`;
+
+function syncUvGuidance(content, usePython) {
+  const block = /^<!-- USE UV:Start -->\r?\n[\s\S]*?^<!-- USE UV:End -->(?:\r?\n|$)/gm;
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const guidance = USE_UV_RULES.replaceAll("\n", newline) + newline;
+  let found = false;
+  const updated = content.replace(block, () => {
+    if (found || !usePython) return "";
+    found = true;
+    return guidance;
+  });
+  if (!usePython || found) return updated;
+  const separator = content.length && !content.endsWith("\n") ? newline + newline : "";
+  return content + separator + guidance;
+}
 
 function list(values, fallback = "none detected") {
   return values.length ? values.join(", ") : fallback;
@@ -54,19 +70,40 @@ export function isValidEccAgentProvenance(ecc) {
   return validAgentProvenance(ecc, ECC_REPO_URL);
 }
 
+async function removeLockedCommands(target, names, options) {
+  const root = path.join(target, ".claude", "commands");
+  if (!exists(root)) return;
+  const directories = new Set([root]);
+  const managed = new Set(names);
+  for (const file of await inspectRegularTree(root, { label: ".claude/commands" })) {
+    if (!managed.has(path.relative(root, file).split(path.sep).join("/"))) continue;
+    await removePath(file, options);
+    for (let dir = path.dirname(file); dir !== root; dir = path.dirname(dir)) directories.add(dir);
+  }
+  if (options.dryRun) return;
+  for (const dir of [...directories].sort((a, b) => b.length - a.length)) {
+    try {
+      await fs.rmdir(dir);
+    } catch (error) {
+      if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
+    }
+  }
+}
+
 export async function clearEccRules({ target, dryRun = false, silent = false }) {
   const destRoot = path.join(target, ".claude", "rules", "ecc");
   const lock = await readRepoLock(target, {});
   const repoConfig = await readRepoConfig(target, {});
   const clearWorkflows = lock.ecc?.workflowsSyncedBy === "repo-pattern-auto-cache";
-  const clearSkills = Array.isArray(lock.ecc?.appliedSkills) ? lock.ecc.appliedSkills : [];
+  const clearSkills = clearWorkflows ? lock.ecc.appliedSkills || [] : [];
+  await assertSafeSkillDestinations(path.join(target, ".claude", "skills"), clearSkills);
   await backupPaths(target, [
     ".claude/rules/ecc",
     ...(clearWorkflows ? [".claude/commands"] : []),
     ...clearSkills.map((skill) => `.claude/skills/${skill}`)
   ], { dryRun, silent });
   await removePath(destRoot, { dryRun, silent });
-  if (clearWorkflows) await removePath(path.join(target, ".claude", "commands"), { dryRun, silent });
+  if (clearWorkflows) await removeLockedCommands(target, lock.ecc.appliedCommands || [], { dryRun, silent });
   for (const skill of clearSkills) {
     await removePath(path.join(target, ".claude", "skills", skill), { dryRun, silent });
   }
@@ -95,7 +132,7 @@ export async function clearEccRules({ target, dryRun = false, silent = false }) 
     await writeJson(repoConfigPath(target), repoConfig, { dryRun, silent });
   }
   if (lock.ecc) {
-    const { rulesSyncedBy, rulesProfile, rulesScope, recommendedRules, appliedRules, detectedStack, rulesSource, rulesCache, rulesAppliedAt, workflowsSyncedBy, appliedCommands, appliedSkills, installMode, hooks, ...ecc } = clearAgentMetadata(lock.ecc);
+    const { rulesSyncedBy, rulesProfile, rulesScope, recommendedRules, appliedRules, ruleManifest, detectedStack, rulesSource, rulesCache, rulesAppliedAt, workflowsSyncedBy, appliedCommands, appliedSkills, installMode, hooks, ...ecc } = clearAgentMetadata(lock.ecc);
     lock.ecc = { ...ecc, rulesSyncedBy: null, rulesScope: "project", recommendedRules: [], appliedRules: [] };
     await writeJson(repoLockPath(target), lock, { dryRun, silent });
   }
@@ -122,10 +159,8 @@ export async function applyEccRules({ target, dryRun = false, ruleMode = "auto",
   const destRoot = path.join(target, ".claude", "rules", "ecc");
   const claudeMdPath = path.join(target, ".claude", "CLAUDE.md");
   const claudeMd = exists(claudeMdPath) ? await fs.readFile(claudeMdPath, "utf8") : "";
-  const nextClaudeMd = selectedRules.includes("python") && !claudeMd.includes("<!-- USE UV:Start -->")
-    ? `${claudeMd}${claudeMd ? (claudeMd.endsWith("\n") ? "\n" : "\n\n") : ""}${USE_UV_RULES}\n`
-    : claudeMd;
-  if (dryRun && nextClaudeMd !== claudeMd && !silent) console.log(`[dry-run] append uv rules to ${claudeMdPath}`);
+  const nextClaudeMd = syncUvGuidance(claudeMd, selectedRules.includes("python"));
+  if (dryRun && nextClaudeMd !== claudeMd && !silent) console.log(`[dry-run] update Python guidance in ${claudeMdPath}`);
   const nextRepoConfig = {
     ...repoConfig,
     ...(isStandalone ? {
